@@ -1,0 +1,412 @@
+/* ============================================================
+ *  开赛 HUD / 音效 (复刻 1~4 服 HnsMatchSystem)
+ *  g_iSgKind: 0=娱乐局 1=赞助局 2=个人局 3=装逼局
+ * ============================================================ */
+
+HnsmKindRgb(kind, &iRed, &iGreen, &iBlue)
+{
+	switch (kind)
+	{
+		case 0: { iRed = 255; iGreen = 40; iBlue = 40; }	// 娱乐
+		case 1: { iRed = 255; iGreen = 200; iBlue = 0; }	// 赞助
+		case 2: { iRed = 40; iGreen = 255; iBlue = 40; }	// 个人
+		case 3: { iRed = 0; iGreen = 255; iBlue = 255; }	// 装逼
+		default: { iRed = 255; iGreen = 255; iBlue = 255; }
+	}
+}
+
+HnsmPrecacheSound(const szSound[])
+{
+	new szFile[96];
+	formatex(szFile, charsmax(szFile), "sound/%s", szSound);
+	if (file_exists(szFile))
+		precache_sound(szSound);
+}
+
+HnsmPrecacheSounds()
+{
+	HnsmPrecacheSound("hns/match_sponsor.wav");
+	HnsmPrecacheSound("hns/match_casual.wav");
+	HnsmPrecacheSound("hns/match_ranked.wav");
+	HnsmPrecacheSound("match/start_sponsor_cn.wav");
+	HnsmPrecacheSound("match/start_sponsor_en.wav");
+	HnsmPrecacheSound("match/start_sponsor_ru.wav");
+	HnsmPrecacheSound("match/start_casual_cn.wav");
+	HnsmPrecacheSound("match/start_casual_en.wav");
+	HnsmPrecacheSound("match/start_casual_ru.wav");
+	HnsmPrecacheSound("match/start_ranked_cn.wav");
+	HnsmPrecacheSound("match/start_ranked_en.wav");
+	HnsmPrecacheSound("match/start_ranked_ru.wav");
+	HnsmPrecacheSound("absolutely.wav");
+}
+
+HnsmPlaySoundAll(const szSample[])
+{
+	new szSpk[64];
+	copy(szSpk, charsmax(szSpk), szSample);
+	replace(szSpk, charsmax(szSpk), ".wav", "");
+
+	new iPlayers[32], iNum, i;
+	get_players(iPlayers, iNum, "ch");
+	for (i = 0; i < iNum; i++)
+	{
+		if (!is_user_connected(iPlayers[i]))
+			continue;
+		client_cmd(iPlayers[i], "spk %s", szSpk);
+	}
+}
+
+HnsmShowMatchTypeHud()
+{
+	new iRed, iGreen, iBlue;
+	HnsmKindRgb(g_iSgKind, iRed, iGreen, iBlue);
+
+	set_dhudmessage(iRed, iGreen, iBlue, -1.0, 0.16, 0, 0.0, 4.0, 0.1, 0.1);
+	switch (g_iSgKind)
+	{
+		case 0: HnsmHudAll("LIVE_TYPE_0");
+		case 1:
+		{
+			new spName[32], spSplit[32];
+			HnsmKindSponsorHudArgs(spName, charsmax(spName), spSplit, charsmax(spSplit));
+			HnsmHudAll("LIVE_SPONSOR_DYNAMIC", spName, g_iKindPool, spSplit);
+		}
+		case 2: HnsmHudAll("LIVE_TYPE_2");
+		case 3: HnsmHudAll("LIVE_TYPE_3");
+		default: HnsmHudAll("LIVE_TYPE_DEFAULT");
+	}
+}
+
+HnsmShowMatchOpened()
+{
+	new iRed, iGreen, iBlue;
+	HnsmKindRgb(g_iSgKind, iRed, iGreen, iBlue);
+
+	set_dhudmessage(iRed, iGreen, iBlue, -1.0, 0.16, 2, 0.1, 6.0, 0.15, 1.5);
+	switch (g_iSgKind)
+	{
+		case 0: HnsmHudAll("LIVE_OPEN_0");
+		case 1:
+		{
+			new spName[32], spSplit[32];
+			HnsmKindSponsorHudArgs(spName, charsmax(spName), spSplit, charsmax(spSplit));
+			HnsmHudAll("LIVE_SPONSOR_OPEN_DYNAMIC", spName, g_iKindPool, spSplit);
+			hnsm_say_prefix(0, prefix, "LIVE_SPONSOR_CHAT_DYNAMIC", spName, g_iKindPool, spSplit);
+		}
+		case 2: HnsmHudAll("LIVE_OPEN_2");
+		case 3: HnsmHudAll("LIVE_OPEN_3");
+		default: HnsmHudAll("LIVE_OPEN_DEFAULT");
+	}
+}
+
+public HnsmMatchOpenSound()
+{
+	new szSample[32];
+	switch (g_iSgKind)
+	{
+		case 0: copy(szSample, charsmax(szSample), "hns/match_casual.wav");
+		case 1: copy(szSample, charsmax(szSample), "hns/match_sponsor.wav");
+		case 2: copy(szSample, charsmax(szSample), "hns/match_ranked.wav");
+		default: return;
+	}
+
+	new szFile[96];
+	formatex(szFile, charsmax(szFile), "sound/%s", szSample);
+	if (file_exists(szFile))
+		HnsmPlaySoundAll(szSample);
+}
+
+HnsmMatchStartSound()
+{
+	new szType[8];
+	switch (g_iSgKind)
+	{
+		case 0: copy(szType, charsmax(szType), "casual");
+		case 1: copy(szType, charsmax(szType), "sponsor");
+		case 2: copy(szType, charsmax(szType), "ranked");
+		case 3:
+		{
+			client_cmd(0, "spk fvox/activated.wav");
+			return;
+		}
+		default:
+		{
+			if (file_exists("sound/absolutely.wav"))
+				client_cmd(0, "spk absolutely");
+			return;
+		}
+	}
+
+	// HNSM 没有 HnsLang, 固定取 cn; 文件缺失按 cn -> en -> ru 兜底, 全部缺失则跳过
+	static const szFallback[][4] = { "cn", "en", "ru" };
+	new iPlayers[32], iNum, i, j;
+	get_players(iPlayers, iNum, "ch");
+	for (i = 0; i < iNum; i++)
+	{
+		new szPath[96], szFile[128];
+		for (j = 0; j < sizeof(szFallback); j++)
+		{
+			formatex(szPath, charsmax(szPath), "match/start_%s_%s.wav", szType, szFallback[j]);
+			formatex(szFile, charsmax(szFile), "sound/%s", szPath);
+			if (file_exists(szFile))
+			{
+				client_cmd(iPlayers[i], "spk %s", szPath);
+				break;
+			}
+		}
+	}
+}
+
+public hud_start()
+{
+	if(iCountdown > 0)
+	{
+		new iRed, iGreen, iBlue;
+		HnsmKindRgb(g_iSgKind, iRed, iGreen, iBlue);
+		set_dhudmessage(iRed, iGreen, iBlue, -1.0, 0.16, 0, 0.0, 1.05, 0.1, 0.1);
+		HnsmHudAll(Match_record ? "LIVE_COUNTDOWN_ON" : "LIVE_COUNTDOWN_OFF", iCountdown);
+		iCountdown--;
+	}
+}
+
+public hud_live()
+{
+	HnsmShowMatchOpened();
+	HnsmMatchStartSound();
+}
+
+public func_live()
+{
+	if(Match_record)
+	{
+		pov_record();
+	}
+
+	gCountCTScore = 0;
+	gCountTScore = 0;
+	server_cmd("mp_autoteambalance 0"); //队伍平衡
+	SafeRestart();
+	server_cmd( "sv_alltalk 0" );
+	server_cmd( "mp_freezetime 0" );
+	server_cmd( "mp_timelimit 999" );
+	server_cmd( "hns_win_count %d", g_WinCount);
+	g_bPhaseLive = true;
+	g_bPaused = false;
+	g_iMatchRound = 0;
+	g_iRoundElapsed = 0;
+	FireState(HS_WAIT, HS_LIVE);
+	server_cmd("mp_roundtime %.2f", get_cvar_float("hnsm_roundtime"));
+	server_cmd( "hns_footsteps 1");
+	return PLUGIN_CONTINUE;
+}
+
+public eventStartRound()
+{
+	if(gRound == 0 || !PlayersInBothTeams())
+		return PLUGIN_CONTINUE;
+
+	if (Match_fun)
+	{
+		gTimer = 0;
+		if (get_cvar_num("mp_freezetime") != 0)
+			set_cvar_num("mp_freezetime", 0);
+	}
+	else if (!g_bPaused)
+		gTimer = get_pcvar_num(gCvarTimer)
+	set_pev(gFakeEnt, pev_nextthink, get_gametime() + 0.09);
+
+	if(gSlash <= 0)
+		gAllowSlash = true;
+
+	if (g_bRestarting)
+		return PLUGIN_CONTINUE;
+
+	if (g_bPhaseLive)
+	{
+		g_iMatchRound++;
+		g_iRoundElapsed = 0;
+		new ret;
+		ExecuteForward(g_fwdRoundStart, ret, g_iMatchRound, RosterOnSide(HSIDE_T));
+	}
+	return PLUGIN_CONTINUE;
+}
+
+
+HnsmShowWinMsg(cvar, const key[], count = -1)
+{
+	new customMsg[192], fmt[192];
+	get_pcvar_string(cvar, customMsg, charsmax(customMsg));
+	for (new i = 1; i <= gMaxPlayers; i++)
+	{
+		if (!is_user_connected(i))
+			continue;
+		if (customMsg[0])
+			copy(fmt, charsmax(fmt), customMsg);
+		else if (!LookupLangKey(fmt, charsmax(fmt), key, i))
+			copy(fmt, charsmax(fmt), key);
+		if (count >= 0)
+			show_hudmessage(i, "%d %s", count, fmt);
+		else
+			show_hudmessage(i, "%s", fmt);
+	}
+}
+
+public eventEndRound()
+{
+	if(gRound == 0 || g_bRestarting)
+		return PLUGIN_CONTINUE;
+
+	new HudR, HudG, HudB, Float:HudX, Float:HudY;
+
+	switch(GetWinningTeam())
+	{
+		case 1:
+		{
+			AnnounceRound(1);
+			if (!Match_fun)
+			{
+				GetHudColor(HudR, HudG, HudB)
+				GetHudPosition(HudX, HudY)
+
+				set_hudmessage(HudR, HudG, HudB, HudX, HudY, 0, 0.0, 5.0, 0.0, 0.0, HUDCHANNEL);
+				HnsmShowWinMsg(gCvarMsgHiders, "MATCH_MSG_HIDERS");
+				SetHudBusy(5.0);
+			}
+
+			gSlash--;
+			gSwitch--;
+			client_cmd(0, "spk radio/terwin.wav")
+
+			if(Match_stats)
+			{
+				gCountTScore++;
+				if(gCountTScore >= get_pcvar_num(gCvarWinCount))
+				{
+					get_pcvar_string(Match_Team1_Name, team1_name, charsmax(team1_name));
+					get_pcvar_string(Match_Team2_Name, team2_name, charsmax(team2_name));
+					CloseMix();
+					server_cmd("sv_alltalk 1");
+					SafeRestart();
+					set_task(2.0, "hud_finish_t");
+					set_dhudmessage(0, 128, 0, -1.0, 0.40, 1, 0.0, 10.0, 0.15, 1.5);
+					HnsmHudAll("LIVE_FINISH", team2_name);
+					hnsm_say_prefix(0, prefix, "LIVE_END_SCORE", team1_name, gCountCTScore, gCountTScore, team2_name, team2_name);
+					return PLUGIN_HANDLED;
+				}
+			}
+		}
+
+		case 2:
+		{
+			AnnounceRound(2);
+			if (!Match_fun)
+			{
+				GetHudColor(HudR, HudG, HudB)
+				GetHudPosition(HudX, HudY)
+
+				set_hudmessage(HudR, HudG, HudB, HudX, HudY, 0, 0.0, 5.0, 0.0, 0.0, HUDCHANNEL);
+				HnsmShowWinMsg(gCvarMsgSeekers, "MATCH_MSG_SEEKERS");
+				SetHudBusy(5.0);
+			}
+
+			SwapTeams();
+			gAllowSlash = false;
+			gSwitch = get_pcvar_num(gCvarSwitch)
+			gSlash = get_pcvar_num(gCvarSlash)
+			client_cmd(0, "spk radio/ctwin.wav")
+
+			if(Match_stats)
+			{
+				gCountCTScore++;
+
+				new CurScore_CT, CurScore_T;
+
+				CurScore_CT = gCountCTScore;
+				CurScore_T = gCountTScore;
+
+				gCountTScore = CurScore_CT;
+				gCountCTScore = CurScore_T;
+
+				get_pcvar_string(Match_Team1_Name, team1_name, charsmax(team1_name));
+				get_pcvar_string(Match_Team2_Name, team2_name, charsmax(team2_name));
+
+				new winCount = get_pcvar_num(gCvarWinCount);
+				if(gCountCTScore >= winCount)
+				{
+					CloseMix();
+					server_cmd("sv_alltalk 1");
+					SafeRestart();
+					set_task(2.0, "hud_finish_ct");
+					hnsm_say_prefix(0, prefix, "LIVE_END_SCORE", team1_name, gCountCTScore, gCountTScore, team2_name, team1_name);
+					return PLUGIN_HANDLED;
+				}
+				else if(gCountTScore >= winCount)
+				{
+					CloseMix();
+					server_cmd("sv_alltalk 1");
+					SafeRestart();
+					set_task(2.0, "hud_finish_t");
+					hnsm_say_prefix(0, prefix, "LIVE_END_SCORE", team1_name, gCountCTScore, gCountTScore, team2_name, team2_name);
+					return PLUGIN_HANDLED;
+				}
+			}
+		}
+
+		case 3:
+		{
+			AnnounceRound(3);
+			if (!Match_fun)
+			{
+				GetHudColor(HudR, HudG, HudB)
+				GetHudPosition(HudX, HudY)
+
+				set_hudmessage(HudR, HudG, HudB, HudX, HudY, 0, 0.0, 5.0, 0.0, 0.0, HUDCHANNEL);
+				HnsmShowWinMsg(gCvarMsgSwitch, "MATCH_MSG_SWITCH", get_pcvar_num(gCvarSwitch));
+				SetHudBusy(5.0);
+			}
+
+			SwapTeams();
+			gAllowSlash = false;
+			gSwitch = get_pcvar_num(gCvarSwitch)
+			gSlash = get_pcvar_num(gCvarSlash)
+
+			if(Match_stats)
+			{
+				gCountTScore++;
+
+				new CurScore_CT, CurScore_T;
+
+				CurScore_CT = gCountCTScore;
+				CurScore_T = gCountTScore;
+
+				gCountTScore = CurScore_CT;
+				gCountCTScore = CurScore_T;
+
+				get_pcvar_string(Match_Team1_Name, team1_name, charsmax(team1_name));
+				get_pcvar_string(Match_Team2_Name, team2_name, charsmax(team2_name));
+				new winCount = get_pcvar_num(gCvarWinCount);
+				if(gCountCTScore >= winCount)
+				{
+					CloseMix();
+					server_cmd("sv_alltalk 1");
+					SafeRestart();
+					set_task(2.0, "hud_finish_ct");
+					hnsm_say_prefix(0, prefix, "LIVE_END_SCORE", team1_name, gCountCTScore, gCountTScore, team2_name, team1_name);
+					return PLUGIN_HANDLED;
+				}
+				else if(gCountTScore >= winCount)
+				{
+					CloseMix();
+					server_cmd("sv_alltalk 1");
+					SafeRestart();
+					set_task(2.0, "hud_finish_t");
+					hnsm_say_prefix(0, prefix, "LIVE_END_SCORE", team1_name, gCountCTScore, gCountTScore, team2_name, team2_name);
+					return PLUGIN_HANDLED;
+				}
+			}
+			client_cmd(0, "spk radio/terwin.wav")
+		}
+	}
+
+	return PLUGIN_CONTINUE;
+}

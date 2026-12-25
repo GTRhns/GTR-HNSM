@@ -1,0 +1,1478 @@
+/* ============================================================
+ *  报名系统: 玩家报名 -> 按积分分两队 -> 换图/恢复 -> 开赛 -> 结算积分
+ *  积分以 1/100 分存储 (100 = 1.00 分)，成员用 identity 标识
+ *  积分/名单/开赛参数全部存共享 MySQL (hns 库)，不用本地存储
+ * ============================================================ */
+
+#define SG_MIN                  2
+#define SG_KIND_COUNT           4
+#define SG_SCALE                100
+#define SG_MIGRATE_OLD_BASE     20
+#define SG_MIGRATE_PER_POINT    25
+#define SG_DEFAULT_CAP_CENTS    2000
+#define SG_MAP_WAIT_SECS        120
+#define SG_TASK_AUTH            4104
+#define SG_TASK_MENU_REFRESH    4106
+
+new g_iSgAuthRetry[MAX_PLAYERS + 1];
+
+SgKeyInit()
+{
+	if (g_bSgKeyInit)
+		return;
+	g_bSgKeyInit = true;
+
+	new srv = get_cvar_num("hnsm_srv_id");
+	if (srv > 0)
+	{
+		formatex(g_szSgKeyPrefix, charsmax(g_szSgKeyPrefix), "s%d:", srv);
+		log_amx("[HNSM] roster key prefix %s (hnsm_srv_id=%d)", g_szSgKeyPrefix, srv);
+		return;
+	}
+
+	new port = get_cvar_num("hostport");
+	if (port > 0)
+		formatex(g_szSgKeyPrefix, charsmax(g_szSgKeyPrefix), "p%d:", port);
+	else
+		formatex(g_szSgKeyPrefix, charsmax(g_szSgKeyPrefix), "s0:");
+	log_amx("[HNSM] WARNING: hnsm_srv_id=0, roster key fallback prefix %s", g_szSgKeyPrefix);
+}
+
+SgKey(const suffix[], out[], len)
+{
+	if (!g_bSgKeyInit)
+		SgKeyInit();
+	formatex(out, len, "%s%s", g_szSgKeyPrefix, suffix);
+}
+
+SgKeySuffix(const key[], out[], len)
+{
+	out[0] = EOS;
+	new plen = strlen(g_szSgKeyPrefix);
+	if (plen < 1 || strncmp(key, g_szSgKeyPrefix, plen) != 0)
+		return;
+
+	new n = strlen(key) - plen;
+	if (n < 0)
+		n = 0;
+	if (n >= len)
+		n = len - 1;
+	for (new i = 0; i < n; i++)
+		out[i] = key[plen + i];
+	out[n] = EOS;
+}
+
+SgKeyListAdd(out[], len, &pos, const suffix[])
+{
+	new key[32];
+	SgKey(suffix, key, charsmax(key));
+	pos += formatex(out[pos], len - pos, "%s'%s'", pos ? "," : "", key);
+}
+
+SgSay(const fmt[], any:...)
+{
+	static msg[192];
+	vformat(msg, charsmax(msg), fmt, 2);
+	ColorChat(0, BLUE, "%s %s", prefix, msg);
+}
+
+SgTell(id, const fmt[], any:...)
+{
+	static msg[192];
+	vformat(msg, charsmax(msg), fmt, 3);
+	ColorChat(id, BLUE, "%s %s", prefix, msg);
+}
+
+SgSayKey(const key[], any:...)
+{
+	static fmt[192], msg[192];
+	for (new i = 1; i <= MaxClients; i++)
+	{
+		if (!is_user_connected(i) || is_user_bot(i))
+			continue;
+		if (!LookupLangKey(fmt, charsmax(fmt), key, i))
+			copy(fmt, charsmax(fmt), key);
+		vformat(msg, charsmax(msg), fmt, 2);
+		client_print_color(i, print_team_default, "%s %s", prefix, msg);
+	}
+}
+
+SgTellKey(id, const key[], any:...)
+{
+	static fmt[192], msg[192];
+	if (!is_user_connected(id) || is_user_bot(id))
+		return;
+	if (!LookupLangKey(fmt, charsmax(fmt), key, id))
+		copy(fmt, charsmax(fmt), key);
+	vformat(msg, charsmax(msg), fmt, 3);
+	client_print_color(id, print_team_default, "%s %s", prefix, msg);
+}
+
+SgSafe(const src[], out[], len)
+{
+	copy(out, len, src);
+	replace_all(out, len, "'", " ");
+	replace_all(out, len, "^"", " ");
+	replace_all(out, len, "\\", " ");
+	replace_all(out, len, ";", " ");
+	replace_all(out, len, "|", " ");
+	replace_all(out, len, "#", " ");
+	replace_all(out, len, "=", " ");
+}
+
+SgSqlEsc(const src[], out[], len)
+{
+	out[0] = EOS;
+	if (SQL_QuoteString(Empty_Handle, out, len, src) < 0)
+		out[0] = EOS;
+}
+
+bool:SgHasReunion()
+{
+	static bool:checked;
+	static bool:has;
+	if (!checked)
+	{
+		checked = true;
+		has = bool:has_reunion();
+	}
+	return has;
+}
+
+bool:SgAuthPending(id)
+{
+	if (id < 1 || id > MaxClients || !is_user_connected(id))
+		return false;
+	new auth[SG_ID_LEN];
+	get_user_authid(id, auth, charsmax(auth));
+	if (!auth[0] || containi(auth, "PENDING") != -1)
+		return true;
+	if (SgHasReunion() && REU_GetAuthtype(id) == CA_TYPE_NONE)
+		return true;
+	return false;
+}
+
+bool:SgPlayerIsSteam(id)
+{
+	if (id < 1 || id > MaxClients || !is_user_connected(id))
+		return false;
+	new auth[SG_ID_LEN];
+	get_user_authid(id, auth, charsmax(auth));
+	if (!auth[0] || containi(auth, "PENDING") != -1 || containi(auth, "BOT") != -1
+		|| containi(auth, "LAN") != -1 || containi(auth, "STEAM_ID") != -1
+		|| containi(auth, "VALVE") != -1)
+		return false;
+	if (equali(auth, "STEAM_0:0:0") || equali(auth, "STEAM_1:0:0"))
+		return false;
+	if (SgHasReunion())
+	{
+		new client_auth_type:t = REU_GetAuthtype(id);
+		if (t != CA_TYPE_NONE)
+			return t == CA_TYPE_STEAM;
+	}
+	return containi(auth, "STEAM_") == 0;
+}
+
+SgIdentity(id, out[], len)
+{
+	new auth[SG_ID_LEN], name[32], clean[SG_ID_LEN];
+	get_user_authid(id, auth, charsmax(auth));
+	get_user_name(id, name, charsmax(name));
+	if (!name[0])
+		copy(name, charsmax(name), "unnamed");
+
+	if (auth[0] && containi(auth, "STEAM_ID") == -1 && containi(auth, "PENDING") == -1 && containi(auth, "BOT") == -1 && containi(auth, "LAN") == -1)
+	{
+		SgSafe(auth, clean, charsmax(clean));
+		formatex(out, len, "S:%s", clean);
+	}
+	else
+	{
+		SgSafe(name, clean, charsmax(clean));
+		formatex(out, len, "N:%s", clean);
+	}
+}
+
+SgSlotOf(const ident[])
+{
+	new ps[SG_ID_LEN];
+	for (new i = 1; i <= gMaxPlayers; i++)
+	{
+		if (!is_user_connected(i) || is_user_hltv(i) || is_user_bot(i))
+			continue;
+		SgIdentity(i, ps, charsmax(ps));
+		if (equal(ps, ident))
+			return i;
+	}
+	return 0;
+}
+
+SgIndex(const ident[])
+{
+	for (new i = 0; i < g_iSgCount; i++)
+	{
+		if (equal(g_szSgId[i], ident))
+			return i;
+	}
+	return -1;
+}
+
+SgDisplayName(idx, out[], len)
+{
+	new slot = SgSlotOf(g_szSgId[idx]);
+	if (slot)
+		get_user_name(slot, out, len);
+	else
+		copy(out, len, g_szSgId[idx]);
+}
+
+SgFmtPts(pts, out[], len)
+{
+	new abspts = pts < 0 ? -pts : pts;
+	formatex(out, len, "%s%d.%02d", pts < 0 ? "-" : "", abspts / SG_SCALE, abspts % SG_SCALE);
+}
+
+SgFmtDelta(pts, out[], len)
+{
+	if (pts > 0)
+		formatex(out, len, "+%d.%02d", pts / SG_SCALE, pts % SG_SCALE);
+	else if (pts < 0)
+		formatex(out, len, "-%d.%02d", (-pts) / SG_SCALE, (-pts) % SG_SCALE);
+	else
+		copy(out, len, "0.00");
+}
+
+SgWinCents()
+{
+	new v = floatround(get_cvar_float("hnsm_signup_win") * float(SG_SCALE));
+	return v < 0 ? -v : v;
+}
+
+SgLoseCents()
+{
+	new v = floatround(get_cvar_float("hnsm_signup_lose") * float(SG_SCALE));
+	return v < 0 ? -v : v;
+}
+
+SgCapPts()
+{
+	new v = floatround(get_cvar_float("hnsm_signup_cap") * float(SG_SCALE));
+	return v < 0 ? -v : v;
+}
+
+SgClampPts(pts)
+{
+	new cap = SgCapPts();
+	if (pts > cap)
+		return cap;
+	if (pts < -cap)
+		return -cap;
+	return pts;
+}
+
+public SgSqlInitDelayed()
+{
+	if (g_hSgSql != Empty_Handle)
+		return;
+	SgSqlInit();
+	if (g_hSgSql == Empty_Handle && g_iSgSqlRetries < 10)
+	{
+		g_iSgSqlRetries++;
+		set_task(1.0, "SgSqlInitDelayed");
+	}
+}
+
+SgSqlInit()
+{
+	if (!get_cvar_num("hnsm_sql"))
+		return;
+
+	new host[64], user[32], pass[64], db[32];
+	get_cvar_string("hnsm_sql_host", host, charsmax(host));
+	get_cvar_string("hnsm_sql_user", user, charsmax(user));
+	get_cvar_string("hnsm_sql_pass", pass, charsmax(pass));
+	get_cvar_string("hnsm_sql_db", db, charsmax(db));
+
+	g_hSgSql = SQL_MakeDbTuple(host, user, pass, db);
+	HnsmVoiceSchema();
+
+	SQL_ThreadQuery(g_hSgSql, "SgSchemaRosterDone",
+		"CREATE TABLE IF NOT EXISTS hnsm_signup_roster (rkey VARCHAR(16) NOT NULL PRIMARY KEY, \
+payload TEXT NOT NULL, updated INT NOT NULL DEFAULT 0) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+}
+
+public SgSchemaRosterDone(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime)
+{
+	if (failstate != TQUERY_SUCCESS)
+		log_amx("[HNSM] signup SQL error %d: %s", errnum, error);
+	if (g_hSgSql == Empty_Handle)
+		return;
+
+	SQL_ThreadQuery(g_hSgSql, "SgSchemaPtsDone",
+		"CREATE TABLE IF NOT EXISTS hnsm_signup_pts (identity VARCHAR(40) NOT NULL PRIMARY KEY, \
+name VARCHAR(64) NOT NULL DEFAULT '', pts INT NOT NULL DEFAULT 0, updated INT NOT NULL DEFAULT 0) \
+ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+}
+
+public SgSchemaPtsDone(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime)
+{
+	if (failstate != TQUERY_SUCCESS)
+		log_amx("[HNSM] signup SQL error %d: %s", errnum, error);
+	if (g_hSgSql == Empty_Handle)
+		return;
+
+	new key[32], q[160];
+	SgKey("ptsmig_v2", key, charsmax(key));
+	formatex(q, charsmax(q), "SELECT payload FROM hnsm_signup_roster WHERE rkey='%s'", key);
+	SQL_ThreadQuery(g_hSgSql, "SgMigrateCheck", q);
+}
+
+public SgMigrateCheck(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime)
+{
+	if (failstate != TQUERY_SUCCESS)
+	{
+		log_amx("[HNSM] signup SQL error %d: %s", errnum, error);
+		SgBootLoad();
+		return;
+	}
+	if (SQL_NumResults(query) > 0)
+	{
+		SgBootLoad();
+		return;
+	}
+
+	new cap = SgCapPts();
+	if (cap < SG_SCALE)
+		cap = SG_DEFAULT_CAP_CENTS;
+
+	new q[512];
+	formatex(q, charsmax(q),
+		"INSERT IGNORE INTO hnsm_signup_pts (identity,name,pts,updated) \
+SELECT identity,name,LEAST(%d,GREATEST(%d,(df-%d)*%d)),updated_at FROM hns_df",
+		cap, -cap, SG_MIGRATE_OLD_BASE, SG_MIGRATE_PER_POINT);
+	SQL_ThreadQuery(g_hSgSql, "SgMigrateDone", q);
+}
+
+public SgMigrateDone(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime)
+{
+	if (failstate != TQUERY_SUCCESS)
+	{
+		log_amx("[HNSM] signup SQL error %d: %s", errnum, error);
+		SgBootLoad();
+		return;
+	}
+	if (g_hSgSql == Empty_Handle)
+	{
+		SgBootLoad();
+		return;
+	}
+
+	new key[32], q[192];
+	SgKey("ptsmig_v2", key, charsmax(key));
+	formatex(q, charsmax(q),
+		"REPLACE INTO hnsm_signup_roster (rkey,payload,updated) VALUES ('%s','1',%d)", key, get_systime());
+	SQL_ThreadQuery(g_hSgSql, "SgMigrateMarked", q);
+}
+
+public SgMigrateMarked(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime)
+{
+	if (failstate != TQUERY_SUCCESS)
+		log_amx("[HNSM] signup SQL error %d: %s", errnum, error);
+	SgBootLoad();
+}
+
+SgBootLoad()
+{
+	if (g_hSgSql == Empty_Handle)
+		return;
+
+	new inlist[256], pos = 0, q[384];
+	SgKeyListAdd(inlist, charsmax(inlist), pos, "signup");
+	SgKeyListAdd(inlist, charsmax(inlist), pos, "launch");
+	SgKeyListAdd(inlist, charsmax(inlist), pos, "mapnext");
+	SgKeyListAdd(inlist, charsmax(inlist), pos, "kind_0");
+	SgKeyListAdd(inlist, charsmax(inlist), pos, "kind_1");
+	SgKeyListAdd(inlist, charsmax(inlist), pos, "kind_2");
+	SgKeyListAdd(inlist, charsmax(inlist), pos, "kind_3");
+	SgKeyListAdd(inlist, charsmax(inlist), pos, "kindcur");
+	formatex(q, charsmax(q),
+		"SELECT rkey,payload FROM hnsm_signup_roster WHERE rkey IN (%s)", inlist);
+	SQL_ThreadQuery(g_hSgSql, "SgBootLoaded", q);
+}
+
+public SgBootLoaded(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime)
+{
+	if (failstate != TQUERY_SUCCESS)
+	{
+		log_amx("[HNSM] signup SQL error %d: %s", errnum, error);
+		return;
+	}
+
+	new roster[1024], launch[128], mapchoice[64];
+	roster[0] = EOS;
+	launch[0] = EOS;
+	mapchoice[0] = EOS;
+
+	new rows = SQL_NumResults(query);
+	new rawkey[32], key[32], payload[1024];
+	for (new r = 0; r < rows; r++)
+	{
+		SQL_ReadResult(query, 0, rawkey, charsmax(rawkey));
+		SQL_ReadResult(query, 1, payload, charsmax(payload));
+		SgKeySuffix(rawkey, key, charsmax(key));
+		if (equal(key, "signup"))
+			copy(roster, charsmax(roster), payload);
+		else if (equal(key, "launch"))
+			copy(launch, charsmax(launch), payload);
+		else if (equal(key, "mapnext"))
+			copy(mapchoice, charsmax(mapchoice), payload);
+		else
+			SgKindApplyRow(key, payload);
+		if (r + 1 < rows)
+			SQL_NextRow(query);
+	}
+
+	if (roster[0])
+		SgRosterParse(roster);
+	if (mapchoice[0])
+		SgMenuMapApplySaved(mapchoice);
+	if (launch[0])
+		SgLaunchResumePayload(launch);
+}
+
+public SgSqlDone(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime)
+{
+	if (failstate != TQUERY_SUCCESS)
+		log_amx("[HNSM] signup SQL error %d: %s", errnum, error);
+}
+
+SgPtsGet(const ident[])
+{
+	new pts;
+	if (!TrieGetCell(g_tSgPts, ident, pts))
+		return SgBasePts();
+	return pts;
+}
+
+public SgTaskLoad(id)
+{
+	if (!is_user_connected(id) || is_user_hltv(id) || is_user_bot(id))
+		return;
+
+	SgResolveConnect(id);
+
+	new ident[SG_ID_LEN];
+	SgIdentity(id, ident, charsmax(ident));
+	if (TrieKeyExists(g_tSgPts, ident))
+		return;
+
+	if (g_hSgSql != Empty_Handle)
+	{
+		new safe[SG_ID_LEN * 2 + 2], q[256], data[SG_ID_LEN];
+		SgSqlEsc(ident, safe, charsmax(safe));
+		formatex(q, charsmax(q),
+			"SELECT pts FROM hnsm_signup_pts WHERE identity='%s'", safe);
+		copy(data, charsmax(data), ident);
+		SQL_ThreadQuery(g_hSgSql, "SgPtsLoaded", q, data, sizeof data);
+		return;
+	}
+
+	TrieSetCell(g_tSgPts, ident, SgBasePts());
+}
+
+public SgPtsLoaded(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime)
+{
+	if (failstate != TQUERY_SUCCESS)
+	{
+		log_amx("[HNSM] signup SQL error %d: %s", errnum, error);
+		return;
+	}
+
+	new ident[SG_ID_LEN], pts;
+	copy(ident, charsmax(ident), data);
+	if (TrieKeyExists(g_tSgPts, ident))
+		return;
+
+	pts = SQL_NumResults(query) ? SQL_ReadResult(query, 0) : SgBasePts();
+	TrieSetCell(g_tSgPts, ident, pts);
+}
+
+SgObcSave(const ident[], const name[], bool:win)
+{
+	new pts = SgPtsGet(ident);
+	new delta = win ? SgWinCents() : -SgLoseCents();
+	new np = SgClampPts(pts + delta);
+	TrieSetCell(g_tSgPts, ident, np);
+
+	if (g_hSgSql != Empty_Handle)
+	{
+		new sid[SG_ID_LEN * 2 + 2], sname[128], q[512];
+		SgSqlEsc(ident, sid, charsmax(sid));
+		SgSqlEsc(name, sname, charsmax(sname));
+		new cap = SgCapPts();
+		new now = get_systime();
+		formatex(q, charsmax(q),
+			"INSERT INTO hnsm_signup_pts (identity,name,pts,updated) VALUES ('%s','%s',%d,%d) \
+ON DUPLICATE KEY UPDATE pts=LEAST(%d,GREATEST(%d,pts+(%d))), name=VALUES(name), updated=VALUES(updated)",
+			sid, sname, np, now, cap, -cap, delta);
+		SQL_ThreadQuery(g_hSgSql, "SgSqlDone", q);
+	}
+}
+
+SgBuildRosterPayload(out[], len)
+{
+	new n = formatex(out, len, "%d#", g_eSgState);
+	for (new i = 0; i < g_iSgCount; i++)
+		n += formatex(out[n], len - n, "%s%s|%d", i ? ";" : "", g_szSgId[i], g_iSgTeam[i]);
+	return n;
+}
+
+SgSave()
+{
+	if (g_eSgState == SG_CLOSED)
+	{
+		SgClearRoster();
+		return;
+	}
+
+	if (g_hSgSql == Empty_Handle)
+		return;
+
+	static payload[1024], safe[2100], q[2300];
+	new key[32];
+	SgBuildRosterPayload(payload, charsmax(payload));
+	SgSqlEsc(payload, safe, charsmax(safe));
+	SgKey("signup", key, charsmax(key));
+	formatex(q, charsmax(q),
+		"REPLACE INTO hnsm_signup_roster (rkey,payload,updated) VALUES ('%s','%s',%d)",
+		key, safe, get_systime());
+	SQL_ThreadQuery(g_hSgSql, "SgSqlDone", q);
+}
+
+SgClearRoster()
+{
+	if (g_hSgSql != Empty_Handle)
+	{
+		new key[32], q[160];
+		SgKey("signup", key, charsmax(key));
+		formatex(q, charsmax(q), "DELETE FROM hnsm_signup_roster WHERE rkey='%s'", key);
+		SQL_ThreadQuery(g_hSgSql, "SgSqlDone", q);
+	}
+}
+
+SgClearLaunch()
+{
+	g_bSgLaunchPending = false;
+	if (g_hSgSql != Empty_Handle)
+	{
+		new key[32], q[160];
+		SgKey("launch", key, charsmax(key));
+		formatex(q, charsmax(q), "DELETE FROM hnsm_signup_roster WHERE rkey='%s'", key);
+		SQL_ThreadQuery(g_hSgSql, "SgSqlDone", q);
+	}
+}
+
+SgSums(&a, &b)
+{
+	a = 0;
+	b = 0;
+	for (new i = 0; i < g_iSgCount; i++)
+	{
+		if (g_iSgTeam[i] == HT_A)
+			a += SgPtsGet(g_szSgId[i]);
+		else if (g_iSgTeam[i] == HT_B)
+			b += SgPtsGet(g_szSgId[i]);
+	}
+}
+
+SgMaxDiff()
+{
+	new v = floatround(get_cvar_float("hnsm_signup_maxdiff") * float(SG_SCALE));
+	return v < 0 ? -v : v;
+}
+
+SgBasePts()
+{
+	return SgClampPts(floatround(get_cvar_float("hnsm_signup_base") * float(SG_SCALE)));
+}
+
+SgSize()
+{
+	new n = get_cvar_num("hnsm_signup_size");
+	if (n < 5)
+		n = 5;
+	if (n > 8)
+		n = 8;
+	return n;
+}
+
+SgTimerSecs()
+{
+	return get_cvar_num("hnsm_signup_timer");
+}
+
+SgRemoveAt(idx)
+{
+	for (new j = idx; j < g_iSgCount - 1; j++)
+	{
+		copy(g_szSgId[j], SG_ID_LEN - 1, g_szSgId[j + 1]);
+		g_iSgTeam[j] = g_iSgTeam[j + 1];
+	}
+	g_iSgCount--;
+}
+
+SgHasPendingAuth()
+{
+	for (new i = 1; i <= gMaxPlayers; i++)
+	{
+		if (!is_user_connected(i) || is_user_hltv(i) || is_user_bot(i))
+			continue;
+		if (SgAuthPending(i))
+			return true;
+	}
+	return false;
+}
+
+SgPruneOffline(bool:announce = true)
+{
+	new gone;
+	if (SgHasPendingAuth())
+		return 0;
+	for (new i = g_iSgCount - 1; i >= 0; i--)
+	{
+		if (SgSlotOf(g_szSgId[i]))
+			continue;
+		SgRemoveAt(i);
+		gone++;
+	}
+	if (gone && announce)
+		SgSayKey("SG_PRUNE_OFFLINE", gone);
+	return gone;
+}
+
+SgOnlineCount()
+{
+	new n;
+	for (new i = 0; i < g_iSgCount; i++)
+	{
+		if (SgSlotOf(g_szSgId[i]))
+			n++;
+	}
+	return n;
+}
+
+CsTeams:SgTeamToCsTeam(team)
+{
+	if (team != HT_A && team != HT_B)
+		return CS_TEAM_UNASSIGNED;
+	return (g_iSideMap[team] == HSIDE_CT) ? CS_TEAM_CT : CS_TEAM_T;
+}
+
+bool:SgIsActiveRosterPlayer(id)
+{
+	if (!g_bSgMatch || id < 1 || id > gMaxPlayers || !is_user_connected(id))
+		return false;
+	if (SgAuthPending(id))
+		return false;
+	new ident[SG_ID_LEN];
+	SgIdentity(id, ident, charsmax(ident));
+	return SgIndex(ident) >= 0;
+}
+
+SgOnDisconnect(id)
+{
+	if (id < 1 || id > gMaxPlayers || g_bSgMatch)
+		return;
+	if (g_eSgState != SG_OPEN)
+		return;
+	new ident[SG_ID_LEN];
+	if (g_szSgPlayerId[id][0])
+		copy(ident, charsmax(ident), g_szSgPlayerId[id]);
+	else
+		SgIdentity(id, ident, charsmax(ident));
+	new idx = SgIndex(ident);
+	if (idx >= 0)
+	{
+		SgRemoveAt(idx);
+		SgSave();
+	}
+}
+
+SgResolveConnect(id)
+{
+	if (id < 1 || id > gMaxPlayers || !is_user_connected(id) || is_user_connecting(id) || is_user_hltv(id) || is_user_bot(id))
+		return;
+	if (SgAuthPending(id))
+		return;
+	new ident[SG_ID_LEN];
+	SgIdentity(id, ident, charsmax(ident));
+	copy(g_szSgPlayerId[id], SG_ID_LEN - 1, ident);
+	new idx = SgIndex(ident);
+	if (idx < 0 || (!g_bSgMatch && g_eSgState != SG_LOCKED))
+		return;
+	new team = g_iSgTeam[idx];
+	if (team != HT_A && team != HT_B)
+		return;
+	g_iRoster[id] = team;
+	new CsTeams:want = SgTeamToCsTeam(team);
+	new bool:bObs = bool:((get_member(id, m_afPhysicsFlags) & PFLAG_OBSERVER) || get_entvar(id, var_iuser1) != OBS_NONE);
+	if (cs_get_user_team(id) == want && is_user_alive(id) && !bObs)
+		return;
+	HnsmForceTeam(id, want, true);
+}
+
+SgCancel()
+{
+	remove_task(SG_TASK_TIMER);
+	remove_task(SG_TASK_MAPWAIT);
+	g_iSgCount = 0;
+	g_eSgState = SG_CLOSED;
+	g_bSgLaunchPending = false;
+	g_szSgMapNext[0] = 0;
+	g_bSgMapRandom = false;
+	SgSave();
+	SgClearLaunch();
+	SgMenuMapClear();
+	if (g_iSgKind != 0)
+		SgKindSetCurrent(0, 0);
+}
+
+SgApplySides()
+{
+	for (new i = 1; i <= gMaxPlayers; i++)
+	{
+		if (!is_user_connected(i) || is_user_connecting(i) || is_user_hltv(i) || is_user_bot(i))
+			continue;
+		if (SgAuthPending(i))
+			continue;
+
+		new ident[SG_ID_LEN];
+		SgIdentity(i, ident, charsmax(ident));
+		new idx = SgIndex(ident);
+		new CsTeams:cur = cs_get_user_team(i);
+
+		if (idx < 0)
+		{
+			HnsmSetSpectator(i);
+			continue;
+		}
+
+		new CsTeams:want = SgTeamToCsTeam(g_iSgTeam[idx]);
+		if (want == CS_TEAM_UNASSIGNED)
+		{
+			HnsmSetSpectator(i);
+			continue;
+		}
+		if (cur == want)
+		{
+			if (is_user_alive(i))
+				HnsmClearObserverState(i);
+			else
+				HnsmForceTeam(i, want, true);
+			continue;
+		}
+		HnsmForceTeam(i, want, true);
+	}
+}
+
+SgLaunch(id)
+{
+	if (Match_stats)
+	{
+		SgSayKey("SG_ALREADY_RUNNING");
+		return 0;
+	}
+	if (g_eSgState != SG_LOCKED)
+	{
+		SgSayKey("SG_CLOSE_FIRST");
+		return 0;
+	}
+	if (g_bSgLaunchPending)
+	{
+		SgSayKey("SG_LAUNCH_PREPARING");
+		return 0;
+	}
+	if (g_hSgSql == Empty_Handle)
+	{
+		SgSayKey("SG_SQL_NOT_CONNECTED_START");
+		return 0;
+	}
+
+	SgPruneOffline();
+	if (SgKindPruneForKind(g_iSgKind))
+	{
+		SgGroup();
+		SgSave();
+	}
+	if (g_iSgCount < SG_MIN)
+	{
+		SgSayKey("SG_NOT_ENOUGH_CANCEL");
+		SgCancel();
+		return 0;
+	}
+	if (HnsmKindSponsorBusy())
+	{
+		SgSayKey("SG_SPONSOR_TX_PENDING");
+		return 0;
+	}
+	if (!SgKindCanLaunch(id, g_iSgKind))
+		return 0;
+
+	SgKindApply(g_iSgKind);
+	g_iSgLaunchKind = g_iSgKind;
+
+	new kindmap[32];
+	SgKindGetMap(g_iSgKind, kindmap, charsmax(kindmap));
+	if (kindmap[0])
+	{
+		copy(g_szSgMapNext, charsmax(g_szSgMapNext), kindmap);
+		g_bSgMapRandom = false;
+	}
+	if (!g_szSgMapNext[0] && g_bSgMapRandom)
+		SgMenuPickRandom();
+
+	new cur[32], launchMap[32];
+	get_mapname(cur, charsmax(cur));
+	launchMap[0] = EOS;
+	if (g_szSgMapNext[0] && !equali(g_szSgMapNext, cur))
+		copy(launchMap, charsmax(launchMap), g_szSgMapNext);
+	else if (g_szSgMapNext[0])
+	{
+		g_szSgMapNext[0] = EOS;
+		g_bSgMapRandom = false;
+	}
+
+	g_bSgLaunchPending = true;
+	remove_task(SG_TASK_TIMER);
+	SgLaunchSave(launchMap);
+	return 1;
+}
+
+SgLaunchSave(const targetMap[])
+{
+	static roster[1024], launch[128], q[2600];
+	new keySignup[32], keyLaunch[32];
+	SgBuildRosterPayload(roster, charsmax(roster));
+	formatex(launch, charsmax(launch), "%d|%s", g_iSgLaunchKind, targetMap);
+
+	new sroster[2100], slan[260];
+	SgSqlEsc(roster, sroster, charsmax(sroster));
+	SgSqlEsc(launch, slan, charsmax(slan));
+	SgKey("signup", keySignup, charsmax(keySignup));
+	SgKey("launch", keyLaunch, charsmax(keyLaunch));
+	new now = get_systime();
+	formatex(q, charsmax(q),
+		"REPLACE INTO hnsm_signup_roster (rkey,payload,updated) VALUES ('%s','%s',%d),('%s','%s',%d)",
+		keySignup, sroster, now, keyLaunch, slan, now);
+
+	new data[32];
+	copy(data, charsmax(data), targetMap);
+	SQL_ThreadQuery(g_hSgSql, "SgLaunchSaved", q, data, sizeof data);
+}
+
+public SgLaunchSaved(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime)
+{
+	if (failstate != TQUERY_SUCCESS)
+	{
+		log_amx("[HNSM] signup SQL error %d: %s", errnum, error);
+		g_bSgLaunchPending = false;
+		SgSayKey("SG_SAVE_STATE_FAILED");
+		return;
+	}
+
+	new map[32], cur[32];
+	copy(map, charsmax(map), data);
+	get_mapname(cur, charsmax(cur));
+	if (map[0] && !equali(map, cur))
+	{
+		SgSayKey("SG_MAP_CHANGING", map);
+		server_cmd("changelevel %s", map);
+		return;
+	}
+
+	SgLaunchFinalize(0);
+}
+
+SgLaunchResumePayload(const payload[])
+{
+	new k[8], map[32];
+	strtok(payload, k, charsmax(k), map, charsmax(map), '|');
+	new kind = str_to_num(k);
+	if (kind < 0 || kind >= SG_KIND_COUNT)
+		kind = 0;
+	SgLaunchResume(kind, map);
+}
+
+SgLaunchResume(kind, const map[])
+{
+	if (Match_stats)
+	{
+		SgClearLaunch();
+		return;
+	}
+	if (g_eSgState != SG_LOCKED || g_iSgCount < SG_MIN)
+	{
+		SgSayKey("SG_LIST_UNAVAILABLE_AFTER_MAP");
+		SgClearLaunch();
+		return;
+	}
+
+	g_iSgKind = kind;
+	g_iSgLaunchKind = kind;
+	copy(g_szSgLaunchMap, charsmax(g_szSgLaunchMap), map);
+	g_bSgLaunchPending = true;
+	g_iSgMapWaitLeft = SG_MAP_WAIT_SECS;
+	g_iSgExpected = g_iSgCount;
+	remove_task(SG_TASK_TIMER);
+	remove_task(SG_TASK_MAPWAIT);
+	if (g_szSgLaunchMap[0])
+		SgSayKey("SG_MAP_DONE", g_szSgLaunchMap, SgOnlineCount(), g_iSgExpected);
+	else
+		SgSayKey("SG_MAP_DONE_CUR", SgOnlineCount(), g_iSgExpected);
+	set_task(1.0, "SgLaunchWaitTick", SG_TASK_MAPWAIT, _, _, "b");
+}
+
+public SgLaunchWaitTick()
+{
+	if (!g_bSgLaunchPending)
+	{
+		remove_task(SG_TASK_MAPWAIT);
+		return;
+	}
+
+	new online = SgOnlineCount();
+	if (online >= g_iSgExpected && online >= SG_MIN)
+	{
+		remove_task(SG_TASK_MAPWAIT);
+		SgLaunchFinalize(0);
+		return;
+	}
+
+	g_iSgMapWaitLeft--;
+	if (g_iSgMapWaitLeft <= 0)
+	{
+		remove_task(SG_TASK_MAPWAIT);
+		SgPruneOffline(false);
+		if (g_iSgCount >= SG_MIN)
+		{
+			SgLaunchFinalize(0);
+			return;
+		}
+		SgSayKey("SG_WAIT_TIMEOUT", online, g_iSgExpected);
+		g_bSgLaunchPending = false;
+		SgClearLaunch();
+		return;
+	}
+
+	if (g_iSgMapWaitLeft <= 5 || g_iSgMapWaitLeft == 10 || g_iSgMapWaitLeft == 20)
+		SgSayKey("SG_MAP_WAIT_TICK", g_iSgMapWaitLeft, online, g_iSgExpected);
+}
+
+SgLaunchFinalize(id)
+{
+	if (Match_stats)
+	{
+		g_bSgLaunchPending = false;
+		SgClearLaunch();
+		return;
+	}
+	if (g_eSgState != SG_LOCKED)
+	{
+		g_bSgLaunchPending = false;
+		SgClearLaunch();
+		return;
+	}
+
+	SgPruneOffline();
+	if (SgKindPruneForKind(g_iSgLaunchKind))
+		SgGroup();
+	if (g_iSgCount < SG_MIN)
+	{
+		SgSayKey("SG_NOT_ENOUGH_CANCEL");
+		SgCancel();
+		return;
+	}
+
+	g_iSgKind = g_iSgLaunchKind;
+	SgKindApply(g_iSgKind);
+	for (new i = 0; i < g_iSgCount; i++)
+	{
+		new slot = SgSlotOf(g_szSgId[i]);
+		if (slot)
+			SgTaskLoad(slot);
+	}
+	SgApplySides();
+	g_bSgMatch = true;
+	g_eSgState = SG_CLOSED;
+	g_bSgLaunchPending = false;
+	remove_task(SG_TASK_TIMER);
+	remove_task(SG_TASK_MAPWAIT);
+	SgClearLaunch();
+	SgMenuMapClear();
+	g_szSgMapNext[0] = EOS;
+	g_bSgMapRandom = false;
+	StartMatch(id);
+	SgAnnounceMatch();
+}
+
+SgBandName(id, avg, out[], len)
+{
+	if (avg >= 1500)
+		HnsmText(id, "SG_BAND_HIGH", out, len);
+	else if (avg >= 1000)
+		HnsmText(id, "SG_BAND_TOP", out, len);
+	else if (avg >= 500)
+		HnsmText(id, "SG_BAND_QUALITY", out, len);
+	else if (avg >= 0)
+		HnsmText(id, "SG_BAND_NORMAL", out, len);
+	else
+		HnsmText(id, "SG_BAND_NEW", out, len);
+}
+
+SgAnnounceMatch()
+{
+	new a, b, n;
+	SgSums(a, b);
+	for (new i = 0; i < g_iSgCount; i++)
+	{
+		if (g_iSgTeam[i] == HT_A || g_iSgTeam[i] == HT_B)
+			n++;
+	}
+	if (n < 1)
+		n = 1;
+
+	new band[16], diff[16];
+	SgBandName(LANG_SERVER, (a + b) / n, band, charsmax(band));
+	SgFmtPts(abs(a - b), diff, charsmax(diff));
+
+	new rounds = SgKindRounds(g_iSgKind);
+	if (rounds < 1)
+		rounds = g_WinCount;
+
+	new kind[16];
+	SgKindName(LANG_SERVER, g_iSgKind, kind, charsmax(kind));
+	SgSayKey("SG_ANNOUNCE_MATCH", kind, band, SgSize(), SgSize(), rounds);
+	if (SgKindPointsOn(g_iSgKind))
+	{
+		new winbuf[16], losebuf[16];
+		SgFmtPts(SgWinCents(), winbuf, charsmax(winbuf));
+		SgFmtPts(SgLoseCents(), losebuf, charsmax(losebuf));
+		SgSayKey("SG_ANNOUNCE_POINTS", winbuf, losebuf, diff);
+	}
+	else
+		SgSayKey("SG_ANNOUNCE_NOPOINTS", diff);
+}
+
+SgShowTeams()
+{
+	for (new i = 0; i < g_iSgCount; i++)
+	{
+		new name[32], pts[16];
+		SgDisplayName(i, name, charsmax(name));
+		SgFmtPts(SgPtsGet(g_szSgId[i]), pts, charsmax(pts));
+		new tag[32];
+		HnsmText(LANG_SERVER, g_iSgTeam[i] == HT_A ? "SG_TEAM_TAG_A" : "SG_TEAM_TAG_B", tag, charsmax(tag));
+		SgSayKey("SG_TEAM_LINE", tag, name, pts);
+	}
+}
+
+SgReport()
+{
+	SgShowTeams();
+
+	new a, b;
+	SgSums(a, b);
+	new diff = abs(a - b);
+	new limit = SgMaxDiff();
+	new d[16], l[16];
+	SgFmtPts(diff, d, charsmax(d));
+	SgFmtPts(limit, l, charsmax(l));
+	SgSayKey("SG_REPORT_DIFF", d, l);
+	return diff <= limit;
+}
+
+bool:SgClose(id)
+{
+	SgPruneOffline();
+	if (g_iSgCount < SG_MIN)
+	{
+		SgSayKey("SG_CLOSE_NOT_ENOUGH", SG_MIN);
+		SgCancel();
+		return false;
+	}
+	if (g_hSgSql == Empty_Handle)
+	{
+		if (id)
+			SgTellKey(id, "SG_SQL_NOT_CONNECTED_CLOSE");
+		return false;
+	}
+
+	for (new i = 0; i < g_iSgCount; i++)
+	{
+		if (TrieKeyExists(g_tSgPts, g_szSgId[i]))
+			continue;
+		if (id)
+			SgTellKey(id, "SG_POINTS_LOADING");
+		else
+		{
+			remove_task(SG_TASK_TIMER);
+			set_task(3.0, "SgTimeout", SG_TASK_TIMER);
+		}
+		return false;
+	}
+
+	remove_task(SG_TASK_TIMER);
+	SgGroup();
+	g_eSgState = SG_LOCKED;
+	SgSave();
+	if (!Match_stats)
+		SgApplySides();
+
+	if (SgReport() || get_cvar_num("hnsm_signup_ignore"))
+	{
+		SgAskKind(id);
+		return true;
+	}
+	SgSayKey("SG_DIFF_TOO_HIGH");
+	return false;
+}
+
+SgIsAdmin(id)
+{
+	return hnsm_is_admin(id) ? 1 : 0;
+}
+
+SgDeny(id)
+{
+	SgTellKey(id, "SG_NO_PERMISSION");
+	return PLUGIN_HANDLED;
+}
+
+public SgTimeout()
+{
+	if (g_eSgState == SG_OPEN)
+		SgClose(0);
+}
+
+public SgCmdSignup(id)
+{
+	if (g_eSgState != SG_OPEN)
+	{
+		SgTellKey(id, "SG_NOT_OPEN");
+		return PLUGIN_HANDLED;
+	}
+	if (Match_stats)
+	{
+		SgTellKey(id, "SG_MATCH_STARTED_NO_SIGNUP");
+		return PLUGIN_HANDLED;
+	}
+	if (!is_user_connected(id) || is_user_hltv(id) || is_user_bot(id))
+		return PLUGIN_HANDLED;
+
+	if (SgAuthPending(id))
+	{
+		if (g_iSgAuthRetry[id] < 6)
+		{
+			g_iSgAuthRetry[id]++;
+			remove_task(id + SG_TASK_AUTH);
+			set_task(0.5, "SgTaskSignupRetry", id + SG_TASK_AUTH);
+			return PLUGIN_HANDLED;
+		}
+	}
+	g_iSgAuthRetry[id] = 0;
+
+	new ident[SG_ID_LEN];
+	SgIdentity(id, ident, charsmax(ident));
+	if (SgIndex(ident) >= 0)
+	{
+		copy(g_szSgPlayerId[id], SG_ID_LEN - 1, ident);
+		SgTellKey(id, "SG_ALREADY_SIGNED");
+		return PLUGIN_HANDLED;
+	}
+	if (HnsmKindSignupBlock(id, ident))
+		return PLUGIN_HANDLED;
+
+	if (SgPruneOffline(false))
+		SgSave();
+
+	new full = 2 * SgSize();
+	if (g_iSgCount >= full)
+	{
+		SgTellKey(id, "SG_FULL");
+		return PLUGIN_HANDLED;
+	}
+
+	SgTaskLoad(id);
+	copy(g_szSgId[g_iSgCount], SG_ID_LEN - 1, ident);
+	copy(g_szSgPlayerId[id], SG_ID_LEN - 1, ident);
+	g_iSgTeam[g_iSgCount] = HT_NONE;
+	g_iSgCount++;
+	SgSave();
+
+	new name[32];
+	get_user_name(id, name, charsmax(name));
+	SgSayKey("SG_SIGNUP_OK", name, g_iSgCount, full);
+
+	if (g_iSgCount >= full && get_cvar_num("hnsm_signup_full"))
+		SgClose(0);
+	else
+		SgMenuRefreshLater(id);
+	return PLUGIN_HANDLED;
+}
+
+public SgTaskSignupRetry(taskid)
+{
+	new id = taskid - SG_TASK_AUTH;
+	if (id < 1 || id > gMaxPlayers || !is_user_connected(id))
+		return;
+	SgCmdSignup(id);
+}
+
+public SgCmdUnsignup(id)
+{
+	if (g_eSgState != SG_OPEN)
+	{
+		SgTellKey(id, "SG_CANNOT_CANCEL");
+		return PLUGIN_HANDLED;
+	}
+
+	new ident[SG_ID_LEN];
+	SgIdentity(id, ident, charsmax(ident));
+	new idx = SgIndex(ident);
+	if (idx < 0)
+	{
+		SgTellKey(id, "SG_NOT_SIGNED");
+		return PLUGIN_HANDLED;
+	}
+
+	SgRemoveAt(idx);
+	SgSave();
+
+	new name[32];
+	get_user_name(id, name, charsmax(name));
+	SgSayKey("SG_CANCEL_OK", name, g_iSgCount, 2 * SgSize());
+	SgMenuRefreshLater(id);
+	return PLUGIN_HANDLED;
+}
+
+public SgCmdList(id)
+{
+	if (g_iSgCount == 0)
+	{
+		SgTellKey(id, "SG_NO_PLAYERS");
+		return PLUGIN_HANDLED;
+	}
+
+	SgTellKey(id, "SG_LIST_HEADER", g_iSgCount, 2 * SgSize());
+	for (new i = 0; i < g_iSgCount; i++)
+	{
+		new name[32], pts[16], label[8];
+		SgDisplayName(i, name, charsmax(name));
+		SgFmtPts(SgPtsGet(g_szSgId[i]), pts, charsmax(pts));
+		if (g_iSgTeam[i] == HT_A)
+			HnsmText(id, "SG_TEAM_A", label, charsmax(label));
+		else if (g_iSgTeam[i] == HT_B)
+			HnsmText(id, "SG_TEAM_B", label, charsmax(label));
+		else
+			label[0] = 0;
+		SgTellKey(id, "SG_LIST_LINE", i + 1, name, pts, label);
+	}
+	return PLUGIN_HANDLED;
+}
+
+public SgCmdOpen(id)
+{
+	if (!SgIsAdmin(id))
+		return SgDeny(id);
+	if (Match_stats)
+	{
+		SgTellKey(id, "SG_MATCH_RUNNING_OPEN");
+		return PLUGIN_HANDLED;
+	}
+	if (g_eSgState != SG_CLOSED)
+	{
+		SgTellKey(id, "SG_ALREADY_OPEN");
+		return PLUGIN_HANDLED;
+	}
+	if (g_hSgSql == Empty_Handle)
+	{
+		SgTellKey(id, "SG_SQL_NOT_CONNECTED_OPEN");
+		return PLUGIN_HANDLED;
+	}
+
+	g_iSgCount = 0;
+	g_eSgState = SG_OPEN;
+	g_bSgLaunchPending = false;
+	remove_task(SG_TASK_MAPWAIT);
+	SgSave();
+	remove_task(SG_TASK_TIMER);
+	if (SgTimerSecs() > 0)
+		set_task(float(SgTimerSecs()), "SgTimeout", SG_TASK_TIMER);
+
+	SgSayKey("SG_OPEN_OK", SgSize(), SgSize());
+	return PLUGIN_HANDLED;
+}
+
+public SgCmdSize(id)
+{
+	if (!SgIsAdmin(id))
+		return SgDeny(id);
+	if (g_eSgState == SG_LOCKED || Match_stats)
+	{
+		SgTellKey(id, "SG_CANNOT_CHANGE_SIZE");
+		return PLUGIN_HANDLED;
+	}
+
+	new arg[8];
+	read_argv(2, arg, charsmax(arg));
+	new n = str_to_num(arg);
+	if (n < 5 || n > 8)
+	{
+		SgTellKey(id, "SG_SIZE_RANGE");
+		return PLUGIN_HANDLED;
+	}
+	if (g_iSgCount > 2 * n)
+	{
+		SgTellKey(id, "SG_SIZE_ABOVE_CURRENT", n, n);
+		return PLUGIN_HANDLED;
+	}
+
+	set_cvar_num("hnsm_signup_size", n);
+	SgSayKey("SG_SIZE_SET", n, n);
+	return PLUGIN_HANDLED;
+}
+
+public SgCmdClose(id)
+{
+	if (!SgIsAdmin(id))
+		return SgDeny(id);
+	if (g_eSgState != SG_OPEN)
+	{
+		SgTellKey(id, "SG_NO_OPEN_SIGNUP");
+		return PLUGIN_HANDLED;
+	}
+	SgClose(id);
+	return PLUGIN_HANDLED;
+}
+
+public SgCmdRebal(id)
+{
+	if (!SgIsAdmin(id))
+		return SgDeny(id);
+	if (g_eSgState != SG_LOCKED)
+	{
+		SgTellKey(id, "SG_REBAL_CLOSED_ONLY");
+		return PLUGIN_HANDLED;
+	}
+	if (g_bSgLaunchPending)
+	{
+		SgTellKey(id, "SG_REBAL_PREPARING");
+		return PLUGIN_HANDLED;
+	}
+	if (g_hSgSql == Empty_Handle)
+	{
+		SgTellKey(id, "SG_SQL_NOT_CONNECTED");
+		return PLUGIN_HANDLED;
+	}
+
+	SgPruneOffline();
+	if (g_iSgCount < SG_MIN)
+	{
+		SgSayKey("SG_NOT_ENOUGH_CANCEL");
+		SgCancel();
+		return PLUGIN_HANDLED;
+	}
+
+	SgGroup();
+	SgSave();
+	if (!Match_stats)
+		SgApplySides();
+	SgReport();
+	return PLUGIN_HANDLED;
+}
+
+public SgCmdStart(id)
+{
+	if (!SgIsAdmin(id))
+		return SgDeny(id);
+	if (Match_stats)
+	{
+		SgTellKey(id, "SG_ALREADY_RUNNING");
+		return PLUGIN_HANDLED;
+	}
+	if (g_eSgState != SG_LOCKED)
+	{
+		SgTellKey(id, "SG_CLOSE_FIRST_BARE");
+		return PLUGIN_HANDLED;
+	}
+
+	SgLaunch(id);
+	return PLUGIN_HANDLED;
+}
+
+public SgCmdReset(id)
+{
+	if (!SgIsAdmin(id))
+		return SgDeny(id);
+	if (Match_stats)
+	{
+		SgTellKey(id, "SG_MATCH_RUNNING_CLEAR");
+		return PLUGIN_HANDLED;
+	}
+	if (g_bSgLaunchPending)
+	{
+		SgTellKey(id, "SG_LAUNCH_PREPARING_CLEAR");
+		return PLUGIN_HANDLED;
+	}
+	SgCancel();
+	SgSayKey("SG_LIST_CLEARED");
+	return PLUGIN_HANDLED;
+}
+
+SgRosterParse(const payload[])
+{
+	new head[8], body[1024];
+	strtok(payload, head, charsmax(head), body, charsmax(body), '#');
+	if (!head[0])
+		return;
+
+	new st = str_to_num(head);
+	if (st != SG_OPEN && st != SG_LOCKED)
+		return;
+
+	g_iSgCount = 0;
+	new cur[1024];
+	copy(cur, charsmax(cur), body);
+	while (cur[0] && g_iSgCount < SG_MAX)
+	{
+		new part[SG_ID_LEN + 8], rest[1024];
+		strtok(cur, part, charsmax(part), rest, charsmax(rest), ';');
+		if (!part[0])
+			break;
+
+		new ident[SG_ID_LEN], tm[8];
+		strtok(part, ident, charsmax(ident), tm, charsmax(tm), '|');
+		if (!ident[0] || !tm[0])
+		{
+			copy(cur, charsmax(cur), rest);
+			continue;
+		}
+		if (SgIndex(ident) >= 0)
+		{
+			copy(cur, charsmax(cur), rest);
+			continue;
+		}
+		copy(g_szSgId[g_iSgCount], SG_ID_LEN - 1, ident);
+		g_iSgTeam[g_iSgCount] = str_to_num(tm);
+		g_iSgCount++;
+		copy(cur, charsmax(cur), rest);
+	}
+
+	g_eSgState = st;
+	if (st == SG_OPEN)
+	{
+		remove_task(SG_TASK_TIMER);
+		if (SgTimerSecs() > 0)
+			set_task(float(SgTimerSecs()), "SgTimeout", SG_TASK_TIMER);
+	}
+}

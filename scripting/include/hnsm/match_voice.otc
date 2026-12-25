@@ -1,0 +1,364 @@
+/* 语音屏蔽: 只看自己听不到某个玩家 (per-listener voice mask)
+ * 菜单入口: 总菜单 -> 个人设置 -> 9. 语音屏蔽
+ * 存储: hns 库 hns_voice_block(owner,target) */
+
+#define HNSM_VB_PER_PAGE 7
+#define HNSM_VB_KEY_LEN  48
+
+new g_iHubVoicePage[MAX_PLAYERS + 1];
+new g_iVbMask[MAX_PLAYERS + 1];
+new g_szVbKey[MAX_PLAYERS + 1][HNSM_VB_KEY_LEN];
+new Array:g_aVbList[MAX_PLAYERS + 1];
+new bool:g_bVbSchema;
+
+HnsmVoiceEnsureKey(id)
+{
+	if (g_szVbKey[id][0])
+		return;
+	if (id < 1 || id > MaxClients || !is_user_connected(id))
+		return;
+	HnsmLangKey(id, g_szVbKey[id], charsmax(g_szVbKey[]));
+}
+
+Array:HnsmVoiceList(id)
+{
+	if (g_aVbList[id] == Invalid_Array)
+		g_aVbList[id] = ArrayCreate(HNSM_VB_KEY_LEN);
+	return g_aVbList[id];
+}
+
+HnsmVoiceRefreshMasks()
+{
+	new id, s;
+	for (id = 1; id <= MaxClients; id++)
+	{
+		g_iVbMask[id] = 0;
+		if (!is_user_connected(id) || is_user_bot(id) || is_user_hltv(id))
+			continue;
+
+		HnsmVoiceEnsureKey(id);
+		if (g_aVbList[id] == Invalid_Array)
+			continue;
+
+		new mask = 0;
+		for (s = 1; s <= MaxClients; s++)
+		{
+			if (s == id || !is_user_connected(s) || is_user_bot(s) || is_user_hltv(s))
+				continue;
+			HnsmVoiceEnsureKey(s);
+			if (g_szVbKey[s][0] && ArrayFindString(g_aVbList[id], g_szVbKey[s]) != -1)
+				mask |= (1 << (s - 1));
+		}
+		g_iVbMask[id] = mask;
+	}
+}
+
+bool:HnsmVoiceIsBlocked(listener, sender)
+{
+	if (listener < 1 || listener > MaxClients || sender < 1 || sender > MaxClients || listener == sender)
+		return false;
+	if (!g_szVbKey[listener][0])
+		HnsmVoiceEnsureKey(listener);
+	if (!g_szVbKey[sender][0])
+		HnsmVoiceEnsureKey(sender);
+	if (!g_szVbKey[sender][0] || g_aVbList[listener] == Invalid_Array)
+		return false;
+	return ArrayFindString(g_aVbList[listener], g_szVbKey[sender]) != -1;
+}
+
+public HnsmVoiceSqlDone(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime)
+{
+	if (failstate != TQUERY_SUCCESS)
+		log_amx("[HNSM] voice block SQL error %d: %s", errnum, error);
+}
+
+HnsmVoiceSchema()
+{
+	if (g_bVbSchema || g_hSgSql == Empty_Handle)
+		return;
+	g_bVbSchema = true;
+	SQL_ThreadQuery(g_hSgSql, "HnsmVoiceSqlDone",
+		"CREATE TABLE IF NOT EXISTS hns_voice_block (owner VARCHAR(48) NOT NULL, target VARCHAR(48) NOT NULL, updated INT NOT NULL DEFAULT 0, PRIMARY KEY (owner, target)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+}
+
+public HnsmVoiceLoadDone(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime)
+{
+	new id = size > 0 ? data[0] : 0;
+	if (id < 1 || id > MaxClients || !is_user_connected(id))
+		return;
+
+	if (failstate != TQUERY_SUCCESS)
+	{
+		log_amx("[HNSM] voice block load error %d: %s", errnum, error);
+		HnsmVoiceRefreshMasks();
+		return;
+	}
+
+	new Array:arr = HnsmVoiceList(id);
+	if (arr == Invalid_Array)
+		return;
+
+	ArrayClear(arr);
+	new target[HNSM_VB_KEY_LEN];
+	while (SQL_MoreResults(query))
+	{
+		SQL_ReadResult(query, 0, target, charsmax(target));
+		if (target[0] && ArrayFindString(arr, target) == -1)
+			ArrayPushString(arr, target);
+		SQL_NextRow(query);
+	}
+	HnsmVoiceRefreshMasks();
+}
+
+HnsmVoiceLoad(id)
+{
+	if (id < 1 || id > MaxClients || !is_user_connected(id) || is_user_bot(id) || is_user_hltv(id))
+		return;
+
+	HnsmLangKey(id, g_szVbKey[id], charsmax(g_szVbKey[]));
+	new Array:arr = HnsmVoiceList(id);
+	if (arr != Invalid_Array)
+		ArrayClear(arr);
+
+	if (g_hSgSql == Empty_Handle || !g_szVbKey[id][0])
+	{
+		HnsmVoiceRefreshMasks();
+		return;
+	}
+
+	HnsmVoiceSchema();
+	new q[256], data[1];
+	formatex(q, charsmax(q), "SELECT target FROM hns_voice_block WHERE owner='%s'", g_szVbKey[id]);
+	data[0] = id;
+	SQL_ThreadQuery(g_hSgSql, "HnsmVoiceLoadDone", q, data, sizeof data);
+}
+
+HnsmVoiceDbSave(listener, target, bool:on)
+{
+	if (g_hSgSql == Empty_Handle)
+		return;
+	HnsmVoiceSchema();
+	new q[256];
+	if (on)
+	{
+		new now = get_systime();
+		formatex(q, charsmax(q),
+			"INSERT INTO hns_voice_block (owner,target,updated) VALUES ('%s','%s',%d) ON DUPLICATE KEY UPDATE updated=%d",
+			g_szVbKey[listener], g_szVbKey[target], now, now);
+	}
+	else
+	{
+		formatex(q, charsmax(q),
+			"DELETE FROM hns_voice_block WHERE owner='%s' AND target='%s'",
+			g_szVbKey[listener], g_szVbKey[target]);
+	}
+	SQL_ThreadQuery(g_hSgSql, "HnsmVoiceSqlDone", q);
+}
+
+bool:HnsmVoiceToggle(listener, target)
+{
+	if (listener == target || !is_user_connected(listener) || !is_user_connected(target))
+		return false;
+
+	HnsmVoiceEnsureKey(listener);
+	HnsmVoiceEnsureKey(target);
+	if (!g_szVbKey[listener][0] || !g_szVbKey[target][0])
+		return false;
+
+	new Array:arr = HnsmVoiceList(listener);
+	if (arr == Invalid_Array)
+		return false;
+
+	new idx = ArrayFindString(arr, g_szVbKey[target]);
+	new bool:on;
+	if (idx >= 0)
+	{
+		ArrayDeleteItem(arr, idx);
+		on = false;
+	}
+	else
+	{
+		ArrayPushString(arr, g_szVbKey[target]);
+		on = true;
+	}
+
+	HnsmVoiceRefreshMasks();
+	HnsmVoiceDbSave(listener, target, on);
+	return on;
+}
+
+HnsmVoiceOnConnect(id)
+{
+	g_szVbKey[id][0] = 0;
+	g_iVbMask[id] = 0;
+	g_iHubVoicePage[id] = 0;
+	if (g_aVbList[id] != Invalid_Array)
+		ArrayClear(g_aVbList[id]);
+	HnsmVoiceRefreshMasks();
+}
+
+HnsmVoiceOnDisconnect(id)
+{
+	if (g_aVbList[id] != Invalid_Array)
+		ArrayClear(g_aVbList[id]);
+	g_szVbKey[id][0] = 0;
+	g_iVbMask[id] = 0;
+	g_iHubVoicePage[id] = 0;
+	HnsmVoiceRefreshMasks();
+}
+
+HnsmVoiceInit()
+{
+	RegisterHookChain(RG_CSGameRules_CanPlayerHearPlayer, "HnsmVoiceCanHear", false);
+	HnsmVoiceSchema();
+}
+
+public HnsmVoiceCanHear(listener, sender)
+{
+	if (listener >= 1 && listener <= MaxClients && sender >= 1 && sender <= MaxClients && listener != sender)
+	{
+		if (g_iVbMask[listener] & (1 << (sender - 1)))
+		{
+			SetHookChainReturn(ATYPE_BOOL, false);
+			return HC_BREAK;
+		}
+	}
+	return HC_CONTINUE;
+}
+
+HnsmVoiceCollect(id, players[], &count)
+{
+	count = 0;
+	new pl[32], num = 0;
+	get_players(pl, num, "ch");
+	for (new i = 0; i < num; i++)
+	{
+		if (pl[i] == id)
+			continue;
+		players[count++] = pl[i];
+	}
+}
+
+HnsmVoiceMenuKey(id, key)
+{
+	if (!is_user_connected(id))
+		return;
+
+	if (key == 9)
+	{
+		HubPref(id);
+		return;
+	}
+	if (key == 7)
+	{
+		if (g_iHubVoicePage[id] > 0)
+			g_iHubVoicePage[id]--;
+		HubVoice(id);
+		return;
+	}
+	if (key == 8)
+	{
+		g_iHubVoicePage[id]++;
+		HubVoice(id);
+		return;
+	}
+	if (key < 0 || key > 6)
+		return;
+
+	new players[32], count;
+	HnsmVoiceCollect(id, players, count);
+	new idx = g_iHubVoicePage[id] * HNSM_VB_PER_PAGE + key;
+	if (idx < 0 || idx >= count)
+		return;
+
+	new target = players[idx];
+	if (!is_user_connected(target) || target == id)
+		return;
+
+	new name[32];
+	get_user_name(target, name, charsmax(name));
+	if (HnsmVoiceToggle(id, target))
+		hnsm_say(id, "HUB_VOICE_SET_ON", name);
+	else
+		hnsm_say(id, "HUB_VOICE_SET_OFF", name);
+	HubVoice(id);
+}
+
+HubVoice(id)
+{
+	g_iHubScreen[id] = HUB_VOICE;
+
+	new players[32], count;
+	HnsmVoiceCollect(id, players, count);
+
+	new pages = (count + HNSM_VB_PER_PAGE - 1) / HNSM_VB_PER_PAGE;
+	if (pages < 1)
+		pages = 1;
+	new page = g_iHubVoicePage[id];
+	if (page < 0)
+		page = 0;
+	if (page >= pages)
+		page = pages - 1;
+	g_iHubVoicePage[id] = page;
+
+	new buf[768], n = 0, keys = 0;
+	new title[64], onTxt[48], offTxt[48], emptyTxt[64], prevTxt[32], nextTxt[32], backTxt[32];
+
+	HnsmText(id, "HUB_VOICE_TITLE", title, charsmax(title), "语音屏蔽");
+	if (pages > 1)
+		n += formatex(buf[n], charsmax(buf) - n, "\r%s \w[%d/%d]^n^n", title, page + 1, pages);
+	else
+		n += formatex(buf[n], charsmax(buf) - n, "\r%s^n^n", title);
+
+	if (!count)
+	{
+		HnsmText(id, "HUB_VOICE_EMPTY", emptyTxt, charsmax(emptyTxt), "当前没有其他玩家");
+		n += formatex(buf[n], charsmax(buf) - n, "\w%s^n", emptyTxt);
+	}
+	else
+	{
+		HnsmText(id, "HUB_VOICE_ON", onTxt, charsmax(onTxt), "[√] 已屏蔽");
+		HnsmText(id, "HUB_VOICE_OFF", offTxt, charsmax(offTxt), "[ ] 未屏蔽");
+		new start = page * HNSM_VB_PER_PAGE;
+		new items = count - start;
+		if (items > HNSM_VB_PER_PAGE)
+			items = HNSM_VB_PER_PAGE;
+		for (new k = 0; k < items; k++)
+		{
+			new target = players[start + k];
+			new name[32];
+			get_user_name(target, name, charsmax(name));
+			if (HnsmVoiceIsBlocked(id, target))
+				n += formatex(buf[n], charsmax(buf) - n, "\r%d. \w%s \y%s^n", k + 1, name, onTxt);
+			else
+				n += formatex(buf[n], charsmax(buf) - n, "\r%d. \w%s \d%s^n", k + 1, name, offTxt);
+			keys |= (1 << k);
+		}
+	}
+
+	if (pages > 1)
+	{
+		HnsmText(id, "COMMON_PREV", prevTxt, charsmax(prevTxt), "上一页");
+		HnsmText(id, "COMMON_NEXT", nextTxt, charsmax(nextTxt), "下一页");
+		n += formatex(buf[n], charsmax(buf) - n, HUB_BAR);
+		if (page > 0)
+		{
+			n += formatex(buf[n], charsmax(buf) - n, "\r8. \w%s^n", prevTxt);
+			keys |= MENU_KEY_8;
+		}
+		else
+			n += formatex(buf[n], charsmax(buf) - n, "\w8. %s^n", prevTxt);
+		if (page < pages - 1)
+		{
+			n += formatex(buf[n], charsmax(buf) - n, "\r9. \w%s^n", nextTxt);
+			keys |= MENU_KEY_9;
+		}
+		else
+			n += formatex(buf[n], charsmax(buf) - n, "\w9. %s^n", nextTxt);
+	}
+
+	HnsmText(id, "LANG_BACK", backTxt, charsmax(backTxt), "返回");
+	n += formatex(buf[n], charsmax(buf) - n, HUB_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r0. \w%s^n", backTxt);
+	HubShow(id, buf, keys);
+}

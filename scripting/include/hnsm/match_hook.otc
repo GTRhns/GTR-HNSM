@@ -1,0 +1,130 @@
+public hook_on(id)
+{
+	if(!is_user_alive(id))
+		return PLUGIN_HANDLED;
+
+	if (callfunc_begin("pub_train_hook_press", "hnsm_training.amxx") == 1)
+	{
+		callfunc_push_int(id);
+		if (callfunc_end() == 1)
+			return PLUGIN_HANDLED;
+	}
+
+	if(Match_fun)
+		antihook(id);
+
+	return PLUGIN_HANDLED;
+}
+
+public antihook(id)
+{
+	get_user_origin(id,hookorigin[id],3)
+
+	if (get_pcvar_num(gCvarHookSound) == 1)
+	{
+		emit_sound(id,CHAN_STATIC,"weapons/xbow_hit2.wav",1.0,ATTN_NORM,0,PITCH_NORM);
+	}
+
+	set_task(0.1,"hook_task",id + TASK_HOOK,"",0,"ab");
+	hook_task(id + TASK_HOOK);
+
+	return PLUGIN_CONTINUE;
+}
+
+public hook_off(id)
+{
+	if (callfunc_begin("pub_train_hook_release", "hnsm_training.amxx") == 1)
+	{
+		callfunc_push_int(id);
+		callfunc_end();
+	}
+	remove_hook(id);
+	return PLUGIN_HANDLED;
+}
+
+
+public hook_task(taskid)
+{
+	new id = taskid - TASK_HOOK;
+	if(id < 1 || id > gMaxPlayers)
+	{
+		remove_task(taskid);
+		return;
+	}
+
+	if(!is_user_alive(id))
+	{
+		remove_hook(id);
+		return;
+	}
+
+	if (hookorigin[id][0] || hookorigin[id][1] || hookorigin[id][2])
+	{
+		message_begin(MSG_BROADCAST, SVC_TEMPENTITY);
+		write_byte(TE_KILLBEAM);
+		write_short(id);
+		message_end();
+
+		message_begin(MSG_BROADCAST, SVC_TEMPENTITY);
+		write_byte(TE_BEAMENTPOINT);
+		write_short(id);
+		write_coord(hookorigin[id][0]);
+		write_coord(hookorigin[id][1]);
+		write_coord(hookorigin[id][2]);
+		write_short(Sbeam);
+		write_byte(1);
+		write_byte(1);
+		write_byte(2);
+		write_byte(18);
+		write_byte(0);
+		write_byte(random_num(1,255));
+		write_byte(random_num(1,255));
+		write_byte(random_num(1,255));
+		write_byte(200);
+		write_byte(0);
+		message_end();
+	}
+
+	static origin[3], Float:velocity[3], distance, i;
+	get_user_origin(id, origin);
+	distance = get_distance(hookorigin[id], origin);
+
+	set_pev(id , pev_gaitsequence , 6);
+
+	if(distance > 50)
+	{
+		arrayset(g_iHookWallOrigin[id], 0, 3);
+		for(i = 0; i < 3; i++)
+			velocity[i] = (hookorigin[id][i] - origin[i]) * (1.5 * (float(get_pcvar_num(gCvarHookSpeed))) / distance);
+	}
+	else if(distance > 10)
+	{
+		arrayset(g_iHookWallOrigin[id], 0, 3);
+		for(i = 0; i < 3; i++)
+			velocity[i] = (hookorigin[id][i] - origin[i]) * (float(get_pcvar_num(gCvarHookSpeed)/2) / (distance + 20));
+	}
+	else if (g_iHookWallOrigin[id][0] || g_iHookWallOrigin[id][1] || g_iHookWallOrigin[id][2])
+	{
+		new Float:flWall[3];
+		flWall[0] = float(g_iHookWallOrigin[id][0]);
+		flWall[1] = float(g_iHookWallOrigin[id][1]);
+		flWall[2] = float(g_iHookWallOrigin[id][2]);
+		set_pev(id, pev_origin, flWall);
+		velocity = Float:{0.0, 0.0, 0.0};
+	}
+	set_pev(id , pev_velocity, velocity);
+}
+
+public remove_hook(id)
+{
+	remove_task(id + TASK_HOOK);
+	remove_beam(id);
+}
+
+public remove_beam(id)
+{
+	message_begin(MSG_BROADCAST,SVC_TEMPENTITY);
+	write_byte(99);
+	write_short(id);
+	message_end();
+}

@@ -1,0 +1,888 @@
+#define AD_BAR "\w────────────^n"
+#define AD_SET_PER_PAGE 6
+
+enum
+{
+	AD_SCREEN_MAIN,
+	AD_SCREEN_KIND,
+	AD_SCREEN_STATUS,
+	AD_SCREEN_SET,
+	AD_SCREEN_SRV,
+	AD_SCREEN_OBS,
+	AD_SCREEN_CONFIRM
+}
+
+enum
+{
+	AD_CFM_NONE = 0,
+	AD_CFM_STOP,
+	AD_CFM_SWAP
+}
+
+enum
+{
+	ASI_ROUNDTIME = 0,
+	ASI_FREEZE,
+	ASI_WINCOUNT,
+	ASI_SWITCH,
+	ASI_SLASH,
+	ASI_VOICE,
+	ASI_HP_CT,
+	ASI_ARMOR_CT,
+	ASI_HP_T,
+	ASI_ARMOR_T,
+	ASI_HIDERS_ARMOR,
+	ASI_SEEKERS_ARMOR,
+	ASI_HIDERS_KNIFE,
+	ASI_HIDERS_FLASH,
+	ASI_HIDERS_SMOKE,
+	ASI_HIDERS_HE,
+	ASI_NOFLASH,
+	ASI_FOOTSTEPS,
+	ASI_SEEKERS_FLASH,
+	ASI_SEEKERS_SMOKE,
+	ASI_SEEKERS_HE,
+	ASI_REMOVE_WEAPONS,
+	ASI_REMOVE_OBJECTS,
+	ASI_BLOCK_KILL,
+	ASI_BLOCK_CHOOSE,
+	ASI_AFKTIME,
+	ASI_HOOK_SOUND,
+	ASI_HOOK_SPEED,
+	ASI_MATCH_RECORD,
+	ASI_DEMO,
+	ASI_PTS_WIN,
+	ASI_PTS_LOSS,
+	ASI_PTS_KILL,
+	ASI_PTS_OWN,
+	ASI_CHAT_FLOOD,
+	ASI_VOICE_TEAM,
+	ASI_LAST_HE,
+	ASI_LAST_FLASH,
+	ASI_LAST_SMOKE,
+	ASI_LAST_PUB,
+	ASI_SOUNDS,
+	ASI_OWN_ALWAYS,
+	ASI_OWN_SPEED,
+	ASI_OWN_COOLDOWN,
+	ASI_OWN_MAX,
+	ASI_PF_SHOW,
+	ASI_PF_OVER,
+	ASI_PF_OVER_CHAT,
+	ASI_PF_DEF_SPEED,
+	ASI_PF_DEF_PRE,
+	ASI_FLY,
+	ASI_SEMICLIP,
+	ASI_COUNT
+}
+
+enum
+{
+	ADT_BOOL = 0,
+	ADT_INT,
+	ADT_FLOAT,
+	ADT_TEAM,
+	ADT_VOICE,
+	ADT_G_HP_CT,
+	ADT_G_ARMOR_CT,
+	ADT_G_HP_T,
+	ADT_G_ARMOR_T,
+	ADT_G_POV,
+	ADT_PF_OVER,
+	ADT_MODE3
+}
+
+new const g_szAdSetLabel[ASI_COUNT][] = {
+	"AD_LABEL_ROUNDTIME", "AD_LABEL_FREEZETIME", "AD_LABEL_WINCOUNT", "AD_LABEL_SWITCH", "AD_LABEL_SLASH", "AD_LABEL_VOICE",
+	"AD_LABEL_CT_HP", "AD_LABEL_CT_ARMOR", "AD_LABEL_T_HP", "AD_LABEL_T_ARMOR", "AD_LABEL_HIDER_ARMOR", "AD_LABEL_SEEKER_ARMOR",
+	"AD_LABEL_HIDER_KNIFE", "AD_LABEL_HIDER_FLASH", "AD_LABEL_HIDER_SMOKE", "AD_LABEL_HIDER_HE", "AD_LABEL_NOFLASH", "AD_LABEL_FOOTSTEPS",
+	"AD_LABEL_SEEKER_FLASH", "AD_LABEL_SEEKER_SMOKE", "AD_LABEL_SEEKER_HE", "AD_LABEL_REMOVE_WEAPONS", "AD_LABEL_REMOVE_OBJECTS", "AD_LABEL_BLOCK_KILL",
+	"AD_LABEL_BLOCK_TEAM", "AD_LABEL_AFKTIME", "AD_LABEL_HOOK_SOUND", "AD_LABEL_HOOK_SPEED", "AD_LABEL_POV_RECORD", "AD_LABEL_DEMO",
+	"AD_LABEL_PTS_WIN", "AD_LABEL_PTS_LOSS", "AD_LABEL_PTS_KILL", "AD_LABEL_PTS_OWN", "AD_LABEL_CHAT_FLOOD", "AD_LABEL_VOICE_TEAM",
+	"AD_LABEL_LAST_HE", "AD_LABEL_LAST_FLASH", "AD_LABEL_LAST_SMOKE", "AD_LABEL_LAST_PUB",
+	"AD_LABEL_SOUNDS", "AD_LABEL_OWN_ALWAYS", "AD_LABEL_OWN_SPEED", "AD_LABEL_OWN_COOLDOWN", "AD_LABEL_OWN_MAX", "AD_LABEL_PF_SHOW",
+	"AD_LABEL_PF_OVER", "AD_LABEL_PF_OVER_CHAT", "AD_LABEL_PF_DEF_SPEED", "AD_LABEL_PF_DEF_PRE",
+	"AD_LABEL_FLY", "AD_LABEL_SEMICLIP"
+}
+
+new const g_szAdSetCvar[ASI_COUNT][] = {
+	"hnsm_roundtime", "hns_timer", "hns_win_count", "hns_switch", "hns_slash", "hns_voice",
+	"", "", "", "", "hns_hiders_armor", "hns_seekers_armor",
+	"hns_hiders_knife", "hns_hiders_flashbangs", "hns_hiders_smokegrenade", "hns_hiders_hegrenade", "hns_noflash", "hns_footsteps",
+	"hns_seekers_flashbangs", "hns_seekers_smokegrenade", "hns_seekers_hegrenade", "hns_removeweapons", "hns_removeobjects", "hns_block_kill",
+	"hns_block_chooseteam", "hns_afktime", "hns_hook_sound", "hns_hook_speed", "", "hnsm_demo",
+	"hnsm_pts_win", "hnsm_pts_loss", "hnsm_pts_kill", "hnsm_pts_own", "hnsm_chat_flood", "hnsm_voice_team",
+	"hnsm_last_he", "hnsm_last_flash", "hnsm_last_smoke", "hnsm_last_pub",
+	"hnsm_sounds", "hnsm_own_always", "hnsm_own_speed", "hnsm_own_cooldown", "hnsm_own_max", "hnsm_pf_show",
+	"hnsm_pf_over", "hnsm_pf_over_chat", "hnsm_pf_default_speed", "hnsm_pf_default_pre",
+	"hnsm_fly", "hnsm_semiclip"
+}
+
+new const g_iAdSetType[ASI_COUNT] = {
+	ADT_FLOAT, ADT_INT, ADT_INT, ADT_INT, ADT_INT, ADT_VOICE,
+	ADT_G_HP_CT, ADT_G_ARMOR_CT, ADT_G_HP_T, ADT_G_ARMOR_T, ADT_INT, ADT_INT,
+	ADT_BOOL, ADT_INT, ADT_BOOL, ADT_BOOL, ADT_TEAM, ADT_TEAM,
+	ADT_INT, ADT_BOOL, ADT_BOOL, ADT_BOOL, ADT_BOOL, ADT_BOOL,
+	ADT_BOOL, ADT_INT, ADT_BOOL, ADT_INT, ADT_G_POV, ADT_BOOL,
+	ADT_INT, ADT_INT, ADT_INT, ADT_INT, ADT_FLOAT, ADT_BOOL,
+	ADT_INT, ADT_INT, ADT_INT, ADT_BOOL,
+	ADT_BOOL, ADT_BOOL, ADT_INT, ADT_FLOAT, ADT_INT, ADT_FLOAT,
+	ADT_PF_OVER, ADT_BOOL, ADT_BOOL, ADT_BOOL,
+	ADT_MODE3, ADT_MODE3
+}
+
+new const Float:g_flAdSetMin[ASI_COUNT] = {
+	1.0, 0.0, 1.0, 0.0, 0.0, 0.0,
+	100.0, 0.0, 100.0, 0.0, 0.0, 0.0,
+	0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+	0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+	0.0, 10.0, 0.0, 400.0, 0.0, 0.0,
+	0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+	0.0, 0.0, 0.0, 0.0,
+	0.0, 0.0, 0.0, 0.0, 1.0, 0.5,
+	0.0, 0.0, 0.0, 0.0,
+	0.0, 0.0
+}
+
+new const Float:g_flAdSetMax[ASI_COUNT] = {
+	5.0, 30.0, 15.0, 10.0, 10.0, 0.0,
+	200.0, 100.0, 200.0, 100.0, 100.0, 100.0,
+	0.0, 2.0, 0.0, 0.0, 2.0, 2.0,
+	2.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+	0.0, 180.0, 0.0, 1600.0, 0.0, 0.0,
+	100.0, 100.0, 10.0, 10.0, 3.0, 0.0,
+	2.0, 2.0, 2.0, 0.0,
+	0.0, 0.0, 200.0, 10.0, 10.0, 3.0,
+	400.0, 0.0, 0.0, 0.0,
+	2.0, 2.0
+}
+
+new const Float:g_flAdSetStep[ASI_COUNT] = {
+	0.5, 5.0, 1.0, 1.0, 1.0, 0.0,
+	10.0, 10.0, 10.0, 10.0, 10.0, 10.0,
+	0.0, 1.0, 0.0, 0.0, 1.0, 1.0,
+	1.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+	0.0, 10.0, 0.0, 100.0, 0.0, 0.0,
+	5.0, 5.0, 1.0, 1.0, 0.5, 0.0,
+	1.0, 1.0, 1.0, 0.0,
+	0.0, 0.0, 20.0, 1.0, 1.0, 0.5,
+	25.0, 0.0, 0.0, 0.0,
+	1.0, 1.0
+}
+
+new g_iAdScreen[33];
+new g_iAdMainPage[33];
+new g_iAdSetPage[33];
+new g_iAdConfirm[33];
+
+AdMenuDisconnect(id)
+{
+	g_iAdScreen[id] = AD_SCREEN_MAIN;
+	g_iAdMainPage[id] = 0;
+	g_iAdSetPage[id] = 0;
+	g_iAdConfirm[id] = AD_CFM_NONE;
+}
+
+AdSignupState(id, out[], len)
+{
+	switch (g_eSgState)
+	{
+		case SG_OPEN: HnsmText(id, "HUB_SG_OPEN", out, len);
+		case SG_LOCKED: HnsmText(id, "HUB_SG_LOCKED", out, len);
+		default: HnsmText(id, "HUB_SG_CLOSED", out, len);
+	}
+}
+
+AdStateName(id, out[], len)
+{
+	if (!Match_stats)
+	{
+		if (g_eSgState == SG_OPEN)
+			HnsmText(id, "HUB_SG_OPEN", out, len);
+		else if (g_eSgState == SG_LOCKED)
+			HnsmText(id, "HUB_SG_LOCKED", out, len);
+		else
+			HnsmText(id, "HUB_STATE_IDLE", out, len);
+	}
+	else if (g_bPaused)
+		HnsmText(id, "HUB_STATE_PAUSED", out, len);
+	else if (g_bPhaseLive)
+		HnsmText(id, "HUB_STATE_LIVE", out, len);
+	else
+		HnsmText(id, "HUB_STATE_PREP", out, len);
+}
+
+public Match_Menu(id)
+{
+	if (!hnsm_is_admin(id))
+	{
+		hnsm_say_prefix(id, prefix, "AD_NO_PERM");
+		return PLUGIN_HANDLED;
+	}
+	g_iAdMainPage[id] = 0;
+	AdMainShow(id, 0);
+	return PLUGIN_HANDLED;
+}
+
+AdMainShow(id, page)
+{
+	g_iAdScreen[id] = AD_SCREEN_MAIN;
+	if (page < 0)
+		page = 0;
+	if (page > 1)
+		page = 1;
+	g_iAdMainPage[id] = page;
+
+	new buf[1024], n, keys, st[32], kind[32], sg[32];
+	AdStateName(id, st, charsmax(st));
+	SgKindName(id, g_iSgKind, kind, charsmax(kind));
+	AdSignupState(id, sg, charsmax(sg));
+
+	if (page == 0)
+	{
+		keys = MENU_KEY_0|MENU_KEY_1|MENU_KEY_2|MENU_KEY_3|MENU_KEY_5|MENU_KEY_7|MENU_KEY_9;
+		n = formatex(buf, charsmax(buf), "\r%L \w[1/2]^n", id, "AD_MENU_TITLE");
+		if (Match_stats)
+			n += formatex(buf[n], charsmax(buf) - n, "\r1. \r%L \y[%d:%d]^n", id, "AD_STOP_MATCH", gCountCTScore, gCountTScore);
+		else
+			n += formatex(buf[n], charsmax(buf) - n, "\r1. \y%L^n", id, "AD_START_MATCH");
+		n += formatex(buf[n], charsmax(buf) - n, "\r2. \w%L \y[%s]^n", id, "HUB_SERVER_KIND", kind);
+		n += formatex(buf[n], charsmax(buf) - n, "\r3. \w%L \y[%s]^n", id, "AD_CURRENT_STATUS", st);
+		n += formatex(buf[n], charsmax(buf) - n, AD_BAR);
+
+		if (!Match_stats || !g_bPhaseLive)
+			n += formatex(buf[n], charsmax(buf) - n, "\w4. %L^n", id, "AD_PAUSE_UNAVAIL");
+		else if (g_bPaused)
+		{
+			n += formatex(buf[n], charsmax(buf) - n, "\r4. \w%L^n", id, "AD_RESUME");
+			keys |= MENU_KEY_4;
+		}
+		else
+		{
+			n += formatex(buf[n], charsmax(buf) - n, "\r4. \w%L^n", id, "AD_PAUSE_TRAIN");
+			keys |= MENU_KEY_4;
+		}
+		n += formatex(buf[n], charsmax(buf) - n, "\r5. \w%L^n", id, "AD_RESTART_ROUND");
+		if (Match_stats && g_bPhaseLive)
+			n += formatex(buf[n], charsmax(buf) - n, "\w6. %L^n", id, "AD_SWAP_UNAVAIL");
+		else
+		{
+			n += formatex(buf[n], charsmax(buf) - n, "\r6. \w%L^n", id, "AD_SWAP_SIDES");
+			keys |= MENU_KEY_6;
+		}
+		n += formatex(buf[n], charsmax(buf) - n, AD_BAR);
+		n += formatex(buf[n], charsmax(buf) - n, "\r7. \y%L \y[%s]^n", id, "AD_SIGNUP_MANAGE", sg);
+		n += formatex(buf[n], charsmax(buf) - n, AD_BAR);
+		n += formatex(buf[n], charsmax(buf) - n, "\w8. %L^n", id, "COMMON_PREV");
+		n += formatex(buf[n], charsmax(buf) - n, "\r9. \w%L^n", id, "COMMON_NEXT");
+	}
+	else
+	{
+		keys = MENU_KEY_0|MENU_KEY_1|MENU_KEY_2|MENU_KEY_3|MENU_KEY_4|MENU_KEY_5|MENU_KEY_6|MENU_KEY_7|MENU_KEY_8;
+		new modeStr[32];
+		if (Match_fun)
+			HnsmText(id, "MATCH_MODE_TRAIN", modeStr, charsmax(modeStr));
+		else
+			HnsmText(id, "MATCH_MODE_PUBLIC", modeStr, charsmax(modeStr));
+		n = formatex(buf, charsmax(buf), "\r%L \w[2/2]^n", id, "AD_MENU_TITLE");
+		n += formatex(buf[n], charsmax(buf) - n, "\r1. \y%L \y[%d %L]^n", id, "AD_MATCH_PARAMS", (ASI_COUNT + AD_SET_PER_PAGE - 1) / AD_SET_PER_PAGE, id, "AD_PAGES_SUFFIX");
+		n += formatex(buf[n], charsmax(buf) - n, "\r2. \y%L^n", id, "AD_SERVER_SETTINGS");
+		n += formatex(buf[n], charsmax(buf) - n, "\r3. \w%L^n", id, "HUB_ADMIN_SIGNUP");
+		n += formatex(buf[n], charsmax(buf) - n, AD_BAR);
+		n += formatex(buf[n], charsmax(buf) - n, "\r4. \w%L^n", id, "AD_OBSERVER_TOOLS");
+		n += formatex(buf[n], charsmax(buf) - n, "\r5. \w%L^n", id, "HUB_MORE_TRAIN");
+		n += formatex(buf[n], charsmax(buf) - n, "\r6. \w%L^n", id, "HUB_RANK_PTS");
+		n += formatex(buf[n], charsmax(buf) - n, "\r7. \w%L \y[%s]^n", id, "AD_TRAIN_TOGGLE", modeStr);
+		n += formatex(buf[n], charsmax(buf) - n, AD_BAR);
+		n += formatex(buf[n], charsmax(buf) - n, "\r8. \w%L^n", id, "COMMON_PREV");
+		n += formatex(buf[n], charsmax(buf) - n, "\w9. %L^n", id, "COMMON_NEXT");
+	}
+	n += formatex(buf[n], charsmax(buf) - n, AD_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r0. \w%L^n", id, "COMMON_EXIT");
+	show_menu(id, keys, buf, -1, "HnsmAdMenu");
+}
+
+public AdMenuKey(id, key)
+{
+	if (!is_user_connected(id) || !hnsm_is_admin(id))
+		return PLUGIN_HANDLED;
+
+	switch (g_iAdScreen[id])
+	{
+		case AD_SCREEN_MAIN: AdMainKey(id, key);
+		case AD_SCREEN_KIND: AdKindKey(id, key);
+		case AD_SCREEN_STATUS: AdStatusKey(id, key);
+		case AD_SCREEN_SET: AdSetKey(id, key);
+		case AD_SCREEN_SRV: AdSrvKey(id, key);
+		case AD_SCREEN_OBS: AdObsKey(id, key);
+		case AD_SCREEN_CONFIRM: AdConfirmKey(id, key);
+		default: AdMainShow(id, 0);
+	}
+	return PLUGIN_HANDLED;
+}
+
+AdMainKey(id, key)
+{
+	new page = g_iAdMainPage[id];
+
+	if (key == 9)
+		return;
+	if (key == 7)
+	{
+		if (page > 0)
+			AdMainShow(id, page - 1);
+		return;
+	}
+	if (key == 8)
+	{
+		if (page < 1)
+			AdMainShow(id, page + 1);
+		return;
+	}
+	if (key < 0 || key > 6)
+		return;
+
+	if (page == 0)
+	{
+		switch (key)
+		{
+			case 0:
+			{
+				if (Match_stats)
+					AdConfirmMenu(id, AD_CFM_STOP);
+				else
+				{
+					StartMatch(id);
+					AdMainShow(id, 0);
+				}
+			}
+			case 1: AdKindMenu(id);
+			case 2: AdStatusMenu(id);
+			case 3:
+			{
+				if (Match_stats && g_bPhaseLive)
+					SetMatchPause(!g_bPaused);
+				AdMainShow(id, 0);
+			}
+			case 4:
+			{
+				SafeRestart();
+				AdMainShow(id, 0);
+			}
+			case 5:
+			{
+				if (Match_stats && g_bPhaseLive)
+					AdMainShow(id, 0);
+				else
+					AdConfirmMenu(id, AD_CFM_SWAP);
+			}
+			case 6: SgMenuOpen(id);
+		}
+	}
+	else
+	{
+		switch (key)
+		{
+			case 0: AdSetShow(id, 0);
+			case 1: AdSrvMenu(id);
+			case 2: SgMenuOpen(id);
+			case 3: AdObsMenu(id);
+			case 4: HnsmOpenPluginMenu(id, "hnsm_training.amxx", "Train_Menu", "say /training");
+			case 5: HnsmOpenPluginMenu(id, "hnsm_stats.amxx", "Cmd_TopPts", "say /toppts");
+			case 6:
+			{
+				SetTrainMode(!Match_fun, id);
+				AdMainShow(id, 1);
+			}
+		}
+	}
+}
+
+AdConfirmMenu(id, action)
+{
+	g_iAdScreen[id] = AD_SCREEN_CONFIRM;
+	g_iAdConfirm[id] = action;
+
+	new buf[512], n;
+	if (action == AD_CFM_STOP)
+	{
+		n = formatex(buf, charsmax(buf), "\r%L^n", id, "AD_CONFIRM_STOP_TITLE");
+		n += formatex(buf[n], charsmax(buf) - n, "\w%L^n", id, "AD_CONFIRM_STOP_Q");
+		n += formatex(buf[n], charsmax(buf) - n, AD_BAR);
+		n += formatex(buf[n], charsmax(buf) - n, "\r1. \r%L^n", id, "AD_CONFIRM_STOP_YES");
+	}
+	else
+	{
+		n = formatex(buf, charsmax(buf), "\r%L^n", id, "AD_CONFIRM_SWAP_TITLE");
+		n += formatex(buf[n], charsmax(buf) - n, "\w%L^n", id, "AD_CONFIRM_SWAP_Q");
+		n += formatex(buf[n], charsmax(buf) - n, AD_BAR);
+		n += formatex(buf[n], charsmax(buf) - n, "\r1. \r%L^n", id, "AD_CONFIRM_SWAP_YES");
+	}
+	n += formatex(buf[n], charsmax(buf) - n, AD_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r0. \w%L^n", id, "LANG_BACK");
+	show_menu(id, MENU_KEY_1|MENU_KEY_0, buf, -1, "HnsmAdMenu");
+}
+
+AdConfirmKey(id, key)
+{
+	if (key == 0)
+	{
+		new action = g_iAdConfirm[id];
+		g_iAdConfirm[id] = AD_CFM_NONE;
+		if (action == AD_CFM_STOP)
+			CancelMix(id);
+		else if (action == AD_CFM_SWAP)
+			AdSwapTeams();
+	}
+	else
+		g_iAdConfirm[id] = AD_CFM_NONE;
+	AdMainShow(id, g_iAdMainPage[id]);
+}
+
+AdKindMenu(id)
+{
+	g_iAdScreen[id] = AD_SCREEN_KIND;
+	new buf[640], n, kind[32];
+	n = formatex(buf, charsmax(buf), "\r%L^n", id, "AD_KIND_TITLE");
+	for (new i = 0; i < 3; i++)
+	{
+		SgKindName(id, i, kind, charsmax(kind));
+		if (g_iSgKind == i)
+			n += formatex(buf[n], charsmax(buf) - n, "\r%d. \w%s \y%L^n", i + 1, kind, id, "LANG_SELECTED");
+		else
+			n += formatex(buf[n], charsmax(buf) - n, "\r%d. \w%s^n", i + 1, kind);
+	}
+	n += formatex(buf[n], charsmax(buf) - n, AD_BAR);
+	SgKindName(id, 3, kind, charsmax(kind));
+	if (g_iSgKind == 3)
+		n += formatex(buf[n], charsmax(buf) - n, "\r4. \w%s \y%L^n", kind, id, "LANG_SELECTED");
+	else
+		n += formatex(buf[n], charsmax(buf) - n, "\r4. \w%s^n", kind);
+	n += formatex(buf[n], charsmax(buf) - n, AD_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r0. \w%L^n", id, "LANG_BACK");
+	show_menu(id, MENU_KEY_1|MENU_KEY_2|MENU_KEY_3|MENU_KEY_4|MENU_KEY_0, buf, -1, "HnsmAdMenu");
+}
+
+AdKindKey(id, key)
+{
+	if (key == 9)
+	{
+		AdMainShow(id, g_iAdMainPage[id]);
+		return;
+	}
+	if (key >= 0 && key <= 3)
+	{
+		SgKindMenuOpen(id, key, 0, SG_KIND_BACK_AD);
+		return;
+	}
+	AdMainShow(id, g_iAdMainPage[id]);
+}
+
+AdStatusMenu(id)
+{
+	g_iAdScreen[id] = AD_SCREEN_STATUS;
+	new buf[768], n, st[32], kind[32], sg[32], map[32];
+	AdStateName(id, st, charsmax(st));
+	SgKindName(id, g_iSgKind, kind, charsmax(kind));
+	AdSignupState(id, sg, charsmax(sg));
+	get_mapname(map, charsmax(map));
+
+	n = formatex(buf, charsmax(buf), "\r%L^n", id, "AD_STATUS_TITLE");
+	n += formatex(buf[n], charsmax(buf) - n, "\w%L \y[%s] \w%L \y[%s]^n", id, "HUB_FIELD_STATUS", st, id, "HUB_FIELD_KIND", kind);
+	n += formatex(buf[n], charsmax(buf) - n, "\w%L \y[%d:%d] \w%L \y[%d %L]^n", id, "HUB_FIELD_SCORE", gCountCTScore, gCountTScore, id, "HUB_FIELD_TARGET", get_cvar_num("hns_win_count"), id, "AD_ROUNDS");
+	n += formatex(buf[n], charsmax(buf) - n, "\w%L \y[%d] \w%L \y[%02d:%02d]^n", id, "AD_FIELD_ROUND", g_iMatchRound, id, "AD_FIELD_TIME", g_iRoundElapsed / 60, g_iRoundElapsed % 60);
+	n += formatex(buf[n], charsmax(buf) - n, "\w%L \y[%s] \w%L \y[%d/%d]^n", id, "AD_FIELD_SIGNUP", sg, id, "AD_FIELD_QUEUE", g_iSgCount, 2 * SgSize());
+	n += formatex(buf[n], charsmax(buf) - n, "\w%L \y[%s]^n", id, "HUB_FIELD_MAP", map);
+	n += formatex(buf[n], charsmax(buf) - n, AD_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r0. \w%L^n", id, "LANG_BACK");
+	show_menu(id, MENU_KEY_0, buf, -1, "HnsmAdMenu");
+}
+
+AdStatusKey(id, key)
+{
+	#pragma unused key
+	AdMainShow(id, g_iAdMainPage[id]);
+}
+
+AdSrvMenu(id)
+{
+	g_iAdScreen[id] = AD_SCREEN_SRV;
+	new buf[768], n;
+	n = formatex(buf, charsmax(buf), "\r%L^n", id, "AD_SRV_TITLE");
+	n += formatex(buf[n], charsmax(buf) - n, "\r1. \w%L^n", id, "AD_SRV_MAPS");
+	n += formatex(buf[n], charsmax(buf) - n, "\r2. \r%L^n", id, "AD_SRV_BAN");
+	n += formatex(buf[n], charsmax(buf) - n, "\r3. \w%L^n", id, "HUB_ADMIN_UNBAN");
+	n += formatex(buf[n], charsmax(buf) - n, AD_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r4. \w%L^n", id, "HUB_STATS_ROUND");
+	n += formatex(buf[n], charsmax(buf) - n, "\r5. \r%L^n", id, "AD_SRV_RESET_PTS");
+	n += formatex(buf[n], charsmax(buf) - n, "\r6. \r%L^n", id, "AD_SRV_CLEAR_LIST");
+	n += formatex(buf[n], charsmax(buf) - n, AD_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r0. \w%L^n", id, "LANG_BACK");
+	show_menu(id, MENU_KEY_1|MENU_KEY_2|MENU_KEY_3|MENU_KEY_4|MENU_KEY_5|MENU_KEY_6|MENU_KEY_0, buf, -1, "HnsmAdMenu");
+}
+
+AdSrvKey(id, key)
+{
+	if (key == 9)
+	{
+		AdMainShow(id, g_iAdMainPage[id]);
+		return;
+	}
+	switch (key)
+	{
+		case 0:
+		{
+			HnsmOpenPluginMenu(id, "hnsm_tools.amxx", "Cmd_Maps", "say /maps");
+			AdSrvMenu(id);
+		}
+		case 1:
+		{
+			HnsmOpenPluginMenu(id, "hnsm_staff.amxx", "Cmd_MixBan", "say /mixban");
+			AdSrvMenu(id);
+		}
+		case 2:
+		{
+			HnsmOpenPluginMenu(id, "hnsm_staff.amxx", "Cmd_UnMixBan", "say /unmixban");
+			AdSrvMenu(id);
+		}
+		case 3:
+		{
+			HnsmOpenPluginMenu(id, "hnsm_stats.amxx", "Cmd_Stats", "say /stats");
+			AdSrvMenu(id);
+		}
+		case 4: SgMenuConfirmPts(id);
+		case 5: SgMenuConfirmReset(id);
+		default: AdSrvMenu(id);
+	}
+}
+
+AdObsMenu(id)
+{
+	g_iAdScreen[id] = AD_SCREEN_OBS;
+	new buf[768], n;
+	n = formatex(buf, charsmax(buf), "\r%L^n", id, "AD_OBS_TITLE");
+	n += formatex(buf[n], charsmax(buf) - n, "\r1. \w%L^n", id, "AD_OBS_ALL_SPEC");
+	n += formatex(buf[n], charsmax(buf) - n, "\r2. \w%L^n", id, "AD_OBS_ALL_CT");
+	n += formatex(buf[n], charsmax(buf) - n, "\r3. \w%L^n", id, "AD_OBS_ALL_T");
+	n += formatex(buf[n], charsmax(buf) - n, AD_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r4. \w%L^n", id, "AD_OBS_SHUFFLE");
+	n += formatex(buf[n], charsmax(buf) - n, "\r5. \w%L^n", id, "AD_OBS_AA10");
+	n += formatex(buf[n], charsmax(buf) - n, "\r6. \w%L^n", id, "AD_OBS_AA100");
+	n += formatex(buf[n], charsmax(buf) - n, "\r7. \w%L^n", id, "AD_OBS_AA255");
+	n += formatex(buf[n], charsmax(buf) - n, AD_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r0. \w%L^n", id, "LANG_BACK");
+	show_menu(id, MENU_KEY_1|MENU_KEY_2|MENU_KEY_3|MENU_KEY_4|MENU_KEY_5|MENU_KEY_6|MENU_KEY_7|MENU_KEY_0, buf, -1, "HnsmAdMenu");
+}
+
+AdObsKey(id, key)
+{
+	if (key == 9)
+	{
+		AdMainShow(id, g_iAdMainPage[id]);
+		return;
+	}
+	switch (key)
+	{
+		case 0: HnsmOpenPluginMenu(id, "hnsm_tools.amxx", "Cmd_SpecAll", "say /specall");
+		case 1: HnsmOpenPluginMenu(id, "hnsm_tools.amxx", "Cmd_CtAll", "say /ctall");
+		case 2: HnsmOpenPluginMenu(id, "hnsm_tools.amxx", "Cmd_TtAll", "say /ttall");
+		case 3: HnsmOpenPluginMenu(id, "hnsm_tools.amxx", "Cmd_Blend", "say /bld");
+		case 4: HnsmOpenPluginMenu(id, "hnsm_tools.amxx", "Cmd_Aa10", "say /aa10");
+		case 5: HnsmOpenPluginMenu(id, "hnsm_tools.amxx", "Cmd_Aa100", "say /aa100");
+		case 6: HnsmOpenPluginMenu(id, "hnsm_tools.amxx", "Cmd_Aa255", "say /aa255");
+	}
+	AdObsMenu(id);
+}
+
+AdSetShow(id, page)
+{
+	g_iAdScreen[id] = AD_SCREEN_SET;
+	new pages = (ASI_COUNT + AD_SET_PER_PAGE - 1) / AD_SET_PER_PAGE;
+	if (page < 0)
+		page = 0;
+	if (page >= pages)
+		page = pages - 1;
+	g_iAdSetPage[id] = page;
+
+	new buf[1024], n, keys = MENU_KEY_0;
+	new start = page * AD_SET_PER_PAGE;
+	new count = ASI_COUNT - start;
+	if (count > AD_SET_PER_PAGE)
+		count = AD_SET_PER_PAGE;
+
+	n = formatex(buf, charsmax(buf), "\r%L \w[%d/%d]^n", id, "AD_SET_TITLE", page + 1, pages);
+	for (new k = 0; k < count; k++)
+	{
+		new item = start + k;
+		new val[32];
+		AdSetFormatValue(id, item, val, charsmax(val));
+		n += formatex(buf[n], charsmax(buf) - n, "\r%d. \w%L \y[%s]^n", k + 1, id, g_szAdSetLabel[item], val);
+		keys |= (1 << k);
+		if (k == 2 && count > 3)
+			n += formatex(buf[n], charsmax(buf) - n, AD_BAR);
+	}
+	if (pages > 1)
+	{
+		n += formatex(buf[n], charsmax(buf) - n, AD_BAR);
+		if (page > 0)
+		{
+			n += formatex(buf[n], charsmax(buf) - n, "\r8. \w%L^n", id, "COMMON_PREV");
+			keys |= MENU_KEY_8;
+		}
+		else
+			n += formatex(buf[n], charsmax(buf) - n, "\w8. %L^n", id, "COMMON_PREV");
+		if (page < pages - 1)
+		{
+			n += formatex(buf[n], charsmax(buf) - n, "\r9. \w%L^n", id, "COMMON_NEXT");
+			keys |= MENU_KEY_9;
+		}
+		else
+			n += formatex(buf[n], charsmax(buf) - n, "\w9. %L^n", id, "COMMON_NEXT");
+	}
+	n += formatex(buf[n], charsmax(buf) - n, AD_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r0. \w%L^n", id, "LANG_BACK");
+	show_menu(id, keys, buf, -1, "HnsmAdMenu");
+}
+
+AdSetKey(id, key)
+{
+	new page = g_iAdSetPage[id];
+	if (key == 9)
+	{
+		AdMainShow(id, g_iAdMainPage[id]);
+		return;
+	}
+	if (key == 7)
+	{
+		AdSetShow(id, page - 1);
+		return;
+	}
+	if (key == 8)
+	{
+		AdSetShow(id, page + 1);
+		return;
+	}
+	if (key < 0 || key > 6)
+		return;
+	new item = page * AD_SET_PER_PAGE + key;
+	if (item >= ASI_COUNT)
+	{
+		AdSetShow(id, page);
+		return;
+	}
+	AdSetCycleItem(item);
+	AdSetShow(id, page);
+}
+
+AdSetFormatValue(id, item, out[], len)
+{
+	new type = g_iAdSetType[item];
+	switch (type)
+	{
+		case ADT_BOOL:
+		{
+			HnsmText(id, get_cvar_num(g_szAdSetCvar[item]) ? "TM_ON" : "TM_OFF", out, len);
+		}
+		case ADT_INT:
+		{
+			new v = get_cvar_num(g_szAdSetCvar[item]);
+			if (item == ASI_SWITCH && v <= 0)
+				HnsmText(id, "TM_OFF", out, len);
+			else
+				formatex(out, len, "%d", v);
+		}
+		case ADT_FLOAT:
+		{
+			formatex(out, len, "%.1f", get_cvar_float(g_szAdSetCvar[item]));
+		}
+		case ADT_TEAM:
+		{
+			new v = get_cvar_num(g_szAdSetCvar[item]);
+			if (v == 1)
+				HnsmText(id, "AD_TEAM_HIDER", out, len);
+			else if (v == 2)
+				HnsmText(id, "AD_TEAM_SEEKER", out, len);
+			else
+				HnsmText(id, "TM_OFF", out, len);
+		}
+		case ADT_VOICE:
+		{
+			new s[16];
+			get_cvar_string(g_szAdSetCvar[item], s, charsmax(s));
+			if (equali(s, "vox") || equali(s, "fvox"))
+				copy(out, len, s);
+			else
+				HnsmText(id, "TM_OFF", out, len);
+		}
+		case ADT_G_HP_CT: formatex(out, len, "%d", Match_HP_CT);
+		case ADT_G_ARMOR_CT: formatex(out, len, "%d", Match_armor_CT);
+		case ADT_G_HP_T: formatex(out, len, "%d", Match_HP_T);
+		case ADT_G_ARMOR_T: formatex(out, len, "%d", Match_armor_T);
+		case ADT_G_POV: HnsmText(id, Match_record ? "TM_ON" : "TM_OFF", out, len);
+		case ADT_PF_OVER:
+		{
+			new Float:v = get_cvar_float(g_szAdSetCvar[item]);
+			if (v <= 0.0)
+				HnsmText(id, "TM_OFF", out, len);
+			else
+				formatex(out, len, "%.0f", v);
+		}
+		case ADT_MODE3:
+		{
+			new v = get_cvar_num(g_szAdSetCvar[item]);
+			if (v <= 0)
+				HnsmText(id, "TM_OFF", out, len);
+			else if (v == 1)
+				HnsmText(id, "FLY_STATE_AUTO", out, len);
+			else
+				HnsmText(id, "FLY_STATE_FORCE", out, len);
+		}
+	}
+}
+
+AdNextInt(v, min, max, step)
+{
+	if (step < 1)
+		step = 1;
+	if (v < min || v >= max)
+		return min;
+	new steps = (v - min) / step;
+	new nv = min + (steps + 1) * step;
+	if (nv > max)
+		return min;
+	return nv;
+}
+
+Float:AdNextFloat(Float:v, Float:min, Float:max, Float:step)
+{
+	if (step <= 0.0)
+		return min;
+	if (v < min)
+		return min;
+	if (v >= max - 0.001)
+		return min;
+	new steps = floatround((v - min) / step, floatround_floor);
+	new Float:nv = min + float(steps + 1) * step;
+	if (nv > max + 0.001)
+		return min;
+	return nv;
+}
+
+AdSetCycleItem(item)
+{
+	new cvar[32];
+	copy(cvar, charsmax(cvar), g_szAdSetCvar[item]);
+	new type = g_iAdSetType[item];
+	new min = floatround(g_flAdSetMin[item]);
+	new max = floatround(g_flAdSetMax[item]);
+	new step = floatround(g_flAdSetStep[item]);
+
+	switch (type)
+	{
+		case ADT_BOOL:
+		{
+			set_cvar_num(cvar, get_cvar_num(cvar) ? 0 : 1);
+		}
+		case ADT_INT:
+		{
+			set_cvar_num(cvar, AdNextInt(get_cvar_num(cvar), min, max, step));
+		}
+		case ADT_FLOAT:
+		{
+			new Float:nv = AdNextFloat(get_cvar_float(cvar), g_flAdSetMin[item], g_flAdSetMax[item], g_flAdSetStep[item]);
+			set_cvar_float(cvar, nv);
+		}
+		case ADT_TEAM:
+		{
+			new v = get_cvar_num(cvar) + 1;
+			if (v > 2)
+				v = 0;
+			set_cvar_num(cvar, v);
+		}
+		case ADT_VOICE:
+		{
+			new s[16];
+			get_cvar_string(cvar, s, charsmax(s));
+			if (equali(s, "vox"))
+				set_cvar_string(cvar, "fvox");
+			else if (equali(s, "fvox"))
+				set_cvar_string(cvar, "off");
+			else
+				set_cvar_string(cvar, "vox");
+		}
+		case ADT_G_HP_CT:
+		{
+			Match_HP_CT = AdNextInt(Match_HP_CT, min, max, step);
+		}
+		case ADT_G_ARMOR_CT:
+		{
+			Match_armor_CT = AdNextInt(Match_armor_CT, min, max, step);
+		}
+		case ADT_G_HP_T:
+		{
+			Match_HP_T = AdNextInt(Match_HP_T, min, max, step);
+		}
+		case ADT_G_ARMOR_T:
+		{
+			Match_armor_T = AdNextInt(Match_armor_T, min, max, step);
+		}
+		case ADT_G_POV:
+		{
+			Match_record = !Match_record;
+		}
+		case ADT_PF_OVER:
+		{
+			new Float:v = get_cvar_float(cvar);
+			if (v <= 0.0)
+				v = 250.0;
+			else
+			{
+				v += 25.0;
+				if (v > 400.0)
+					v = 0.0;
+			}
+			set_cvar_float(cvar, v);
+		}
+		case ADT_MODE3:
+		{
+			new v = get_cvar_num(cvar);
+			if (v < 0 || v >= 2)
+				set_cvar_num(cvar, 0);
+			else
+				set_cvar_num(cvar, v + 1);
+		}
+	}
+
+	if (item == ASI_FREEZE)
+		g_Timer = get_cvar_num("hns_timer");
+	else if (item == ASI_WINCOUNT)
+		g_WinCount = get_cvar_num("hns_win_count");
+	else if (item == ASI_SWITCH)
+		gSwitch = get_cvar_num("hns_switch");
+	else if (item == ASI_SLASH)
+		gSlash = get_cvar_num("hns_slash");
+	else if (item == ASI_ROUNDTIME && g_bPhaseLive)
+		set_cvar_float("mp_roundtime", get_cvar_float("hnsm_roundtime"));
+}
+
+AdSwapTeams()
+{
+	if (Match_stats && g_bPhaseLive)
+	{
+		hnsm_say_prefix(0, prefix, "AD_SWAP_RUNNING");
+		return;
+	}
+	for (new i = 1; i <= gMaxPlayers; i++)
+	{
+		if (!is_user_connected(i))
+			continue;
+		if (get_user_team(i) == 1)
+			cs_set_user_team(i, CS_TEAM_CT);
+		else if (get_user_team(i) == 2)
+			cs_set_user_team(i, CS_TEAM_T);
+	}
+	new tmp = g_iSideMap[HT_A];
+	g_iSideMap[HT_A] = g_iSideMap[HT_B];
+	g_iSideMap[HT_B] = tmp;
+	hnsm_say_prefix(0, prefix, "AD_SWAPPED");
+}

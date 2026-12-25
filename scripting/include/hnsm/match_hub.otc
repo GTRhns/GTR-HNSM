@@ -1,0 +1,1315 @@
+/* 总菜单 /menu */
+
+#define HUB_MAIN   0
+#define HUB_INFO   1
+#define HUB_RANK   2
+#define HUB_STATS  3
+#define HUB_MORE   4
+#define HUB_ADMIN  5
+#define HUB_RULES  6
+#define HUB_PREF   7
+#define HUB_XFER   8
+#define HUB_XFER_CONFIRM 9
+#define HUB_SERVER 10
+#define HUB_HELP   11
+#define HUB_LANG   12
+#define HUB_WTOOLS 13
+#define HUB_VOICE  14
+
+#define HUB_XFER_MAX      8
+#define HUB_XFER_PER_PAGE 8
+#define HUB_SRV_POLL_TASK 77130
+#define HUB_HELP_PAGES    6
+
+#define HUB_SRV_EMPTY 0
+#define HUB_SRV_BAD   1
+#define HUB_SRV_OK    2
+
+enum
+{
+	HUB_ACT_SIGNUP = 0,
+	HUB_ACT_INFO,
+	HUB_ACT_RANK,
+	HUB_ACT_SKIN,
+	HUB_ACT_STATS,
+	HUB_ACT_CHECKIN,
+	HUB_ACT_PREF,
+	HUB_ACT_MORE
+}
+
+#define HUB_BAR "\w────────────^n"
+
+new g_iHubId;
+new g_iHubScreen[33];
+new g_iHubBack[33];
+new g_iHubMainAct[33][8];
+new g_iHubMainCount[33];
+new g_iHubHelpPage[33];
+new g_iHubXferPage[33];
+new g_szHubSrvName[HUB_XFER_MAX][40];
+new g_szHubSrvAddr[HUB_XFER_MAX][24];
+new g_iHubSrvState[HUB_XFER_MAX];
+new g_iHubSrvPlayers[HUB_XFER_MAX];
+new g_iHubSrvMax[HUB_XFER_MAX];
+new g_szHubSrvMap[HUB_XFER_MAX][32];
+new bool:g_bHubSrvOnline[HUB_XFER_MAX];
+new bool:g_bHubSrvSynced;
+new bool:g_bHubSrvQuery;
+new g_iHubSrvCount;
+new g_szHubXferName[33][40];
+new g_szHubXferAddr[33][24];
+new bool:g_bHubXferAsk[33];
+
+HubInit()
+{
+	register_clcmd("say /menu", "HubOpen");
+	register_clcmd("say_team /menu", "HubOpen");
+	register_clcmd("say menu", "HubOpen");
+	register_clcmd("say_team menu", "HubOpen");
+	register_clcmd("say .menu", "HubOpen");
+	register_clcmd("say_team .menu", "HubOpen");
+	g_iHubId = register_menuid("HnsmHubMenu");
+	register_menucmd(g_iHubId, 1023, "HubHandler");
+	set_task(5.0, "HubSrvPollTick", HUB_SRV_POLL_TASK, _, _, "b");
+}
+
+public HubOpen(id)
+{
+	if (!is_user_connected(id) || is_user_bot(id) || is_user_hltv(id))
+		return PLUGIN_HANDLED;
+	HubMain(id);
+	return PLUGIN_HANDLED;
+}
+
+HubShow(id, const text[], keys)
+{
+	reset_menu(id);
+	show_menu(id, keys | MENU_KEY_0, text, -1, "HnsmHubMenu");
+}
+
+bool:HubHasSkin()
+{
+	return bool:LibraryExists("hns_match_skin", LibType_Library);
+}
+
+/* ---- language settings (shared hns_lang table) ---- */
+
+#define HNSM_LANG_CN 0
+#define HNSM_LANG_TW 1
+#define HNSM_LANG_EN 2
+#define HNSM_LANG_RU 3
+
+HnsmLangInit()
+{
+	if (g_hSgSql == Empty_Handle)
+		return;
+	SQL_ThreadQuery(g_hSgSql, "HnsmLangSchemaDone",
+		"CREATE TABLE IF NOT EXISTS hns_lang (authid VARCHAR(32) NOT NULL PRIMARY KEY, lang INT NOT NULL DEFAULT 0)");
+}
+
+public HnsmLangSchemaDone(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime)
+{
+	if (failstate != TQUERY_SUCCESS)
+		log_amx("[HNSM] lang SQL schema error %d: %s", errnum, error);
+}
+
+HnsmLangKey(id, out[], len)
+{
+	new auth[40], key[48], clean[48], j;
+	get_user_authid(id, auth, charsmax(auth));
+	if (!auth[0] || containi(auth, "STEAM_ID") != -1 || containi(auth, "BOT") != -1
+		|| equali(auth, "STEAM_0:0:0") || equali(auth, "STEAM_1:0:0"))
+	{
+		new ip[22];
+		get_user_ip(id, ip, charsmax(ip), 1);
+		formatex(key, charsmax(key), "ip:%s", ip);
+	}
+	else
+		copy(key, charsmax(key), auth);
+
+	for (new i = 0; key[i] && j < charsmax(clean); i++)
+	{
+		new c = key[i];
+		if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+			|| c == ':' || c == '.' || c == '_' || c == '-')
+			clean[j++] = c;
+	}
+	clean[j] = 0;
+	copy(out, len, clean);
+}
+
+HnsmLangApply(id, lang)
+{
+	if (lang < 0 || lang > HNSM_LANG_RU)
+		lang = HNSM_LANG_CN;
+	g_iHnsmLang[id] = lang;
+	if (!is_user_connected(id))
+		return;
+	new const codes[4][] = { "cn", "tw", "en", "ru" };
+	set_user_info(id, "lang", codes[lang]);
+	client_cmd(id, "setinfo ^"lang^" ^"%s^"", codes[lang]);
+}
+
+HnsmLangDetectAndApply(id)
+{
+	new code[24];
+	get_user_info(id, "lang", code, charsmax(code));
+	strtolower(code);
+	new lang = HNSM_LANG_CN;
+	if (equal(code, "cn") || equal(code, "zh") || equal(code, "zh_cn") || containi(code, "schinese") != -1)
+		lang = HNSM_LANG_CN;
+	else if (equal(code, "tw") || equal(code, "zh_tw") || containi(code, "tchinese") != -1)
+		lang = HNSM_LANG_TW;
+	else if (equal(code, "en"))
+		lang = HNSM_LANG_EN;
+	else if (equal(code, "ru"))
+		lang = HNSM_LANG_RU;
+	HnsmLangApply(id, lang);
+}
+
+HnsmLangLoad(id)
+{
+	if (!is_user_connected(id) || is_user_bot(id) || is_user_hltv(id))
+		return;
+	if (g_bHnsmLangQueried[id])
+		return;
+	g_bHnsmLangQueried[id] = true;
+
+	if (g_hSgSql == Empty_Handle)
+	{
+		HnsmLangDetectAndApply(id);
+		return;
+	}
+
+	new auth[48], q[192], data[1];
+	HnsmLangKey(id, auth, charsmax(auth));
+	if (!auth[0])
+	{
+		HnsmLangDetectAndApply(id);
+		return;
+	}
+	formatex(q, charsmax(q), "SELECT lang FROM hns_lang WHERE authid='%s'", auth);
+	data[0] = id;
+	SQL_ThreadQuery(g_hSgSql, "HnsmLangSqlLoaded", q, data, sizeof data);
+}
+
+public HnsmLangSqlLoaded(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime)
+{
+	new id = size >= 1 ? data[0] : 0;
+	if (id < 1 || id > MaxClients || !is_user_connected(id))
+		return;
+
+	if (failstate != TQUERY_SUCCESS)
+	{
+		log_amx("[HNSM] lang SQL load error %d: %s", errnum, error);
+		HnsmLangDetectAndApply(id);
+		return;
+	}
+	if (!SQL_NumResults(query))
+	{
+		HnsmLangDetectAndApply(id);
+		return;
+	}
+	new lang = SQL_ReadResult(query, 0);
+	if (lang < 0 || lang > HNSM_LANG_RU)
+		lang = HNSM_LANG_CN;
+	HnsmLangApply(id, lang);
+	HnsmCallPluginIdArg("HnsLanguage.amxx", "HnsLang_ApplyExternal", id, lang);
+}
+
+HnsmLangSave(id, lang)
+{
+	if (g_hSgSql == Empty_Handle || !is_user_connected(id))
+		return;
+	new auth[48], q[192];
+	HnsmLangKey(id, auth, charsmax(auth));
+	if (!auth[0])
+		return;
+	formatex(q, charsmax(q), "INSERT INTO hns_lang (authid, lang) VALUES ('%s', %d) ON DUPLICATE KEY UPDATE lang=%d", auth, lang, lang);
+	SQL_ThreadQuery(g_hSgSql, "HnsmLangSqlSaved", q);
+}
+
+public HnsmLangSqlSaved(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime)
+{
+	if (failstate != TQUERY_SUCCESS)
+		log_amx("[HNSM] lang SQL save error %d: %s", errnum, error);
+}
+
+public TaskHnsmLangLoad(id)
+{
+	if (!is_user_connected(id) || is_user_bot(id) || is_user_hltv(id))
+		return;
+	if (g_bHnsmLangQueried[id])
+		return;
+	HnsmLangLoad(id);
+}
+
+HnsmLangOnConnect(id)
+{
+	g_iHnsmLang[id] = HNSM_LANG_CN;
+	g_bHnsmLangQueried[id] = false;
+	if (is_user_bot(id) || is_user_hltv(id))
+		return;
+	set_task(0.5, "TaskHnsmLangLoad", id);
+}
+
+HnsmLangSelect(id, lang)
+{
+	if (lang < 0 || lang > HNSM_LANG_RU)
+		return;
+	HnsmLangApply(id, lang);
+	HnsmCallPluginIdArg("HnsLanguage.amxx", "HnsLang_ApplyExternal", id, lang);
+	HnsmLangSave(id, lang);
+	hnsm_say(id, "LANG_CHANGED");
+}
+
+stock HnsmLangText(id, const key[], out[], len, const fallback[] = "")
+{
+	HnsmText(id, key, out, len, fallback);
+}
+
+HubLang(id)
+{
+	g_iHubScreen[id] = HUB_LANG;
+	new const keyNames[4][] = { "LANG_CN", "LANG_TW", "LANG_EN", "LANG_RU" };
+	new title[64], select[64], curFmt[96], curName[48], curLine[128], mark[32], hint[128], back[32], lineName[64];
+	new buf[640], n = 0, keys = 0;
+	new cur = g_iHnsmLang[id];
+	if (cur < 0 || cur > HNSM_LANG_RU)
+		cur = HNSM_LANG_CN;
+
+	HnsmLangText(id, "LANG_TITLE", title, charsmax(title));
+	HnsmLangText(id, "LANG_SELECT", select, charsmax(select));
+	HnsmLangText(id, keyNames[cur], curName, charsmax(curName));
+	HnsmLangText(id, "LANG_CURRENT", curFmt, charsmax(curFmt));
+	formatex(curLine, charsmax(curLine), curFmt, curName);
+
+	n += formatex(buf[n], charsmax(buf) - n, "\r%s^n\w%s^n", title, curLine);
+	n += formatex(buf[n], charsmax(buf) - n, "\y%s^n", select);
+	for (new i = 0; i < 4; i++)
+	{
+		HnsmLangText(id, keyNames[i], lineName, charsmax(lineName));
+		if (i == cur)
+		{
+			HnsmLangText(id, "LANG_SELECTED", mark, charsmax(mark));
+			n += formatex(buf[n], charsmax(buf) - n, "\r%d. \y%s \w%s^n", i + 1, lineName, mark);
+		}
+		else
+			n += formatex(buf[n], charsmax(buf) - n, "\r%d. \w%s^n", i + 1, lineName);
+		keys |= (1 << i);
+	}
+	HnsmLangText(id, "LANG_HINT", hint, charsmax(hint));
+	n += formatex(buf[n], charsmax(buf) - n, "\w%s^n", hint);
+	n += formatex(buf[n], charsmax(buf) - n, HUB_BAR);
+	HnsmLangText(id, "LANG_BACK", back, charsmax(back));
+	n += formatex(buf[n], charsmax(buf) - n, "\r0. \w%s^n", back);
+	HubShow(id, buf, keys);
+}
+
+HubSignupState(id, out[], len)
+{
+	switch (g_eSgState)
+	{
+		case SG_OPEN: HnsmText(id, "HUB_SG_OPEN", out, len);
+		case SG_LOCKED: HnsmText(id, "HUB_SG_LOCKED", out, len);
+		default: HnsmText(id, "HUB_SG_CLOSED", out, len);
+	}
+}
+
+HubMatchState(id, out[], len)
+{
+	if (!Match_stats)
+	{
+		if (g_eSgState == SG_OPEN)
+			HnsmText(id, "HUB_SG_OPEN", out, len);
+		else if (g_eSgState == SG_LOCKED)
+			HnsmText(id, "HUB_SG_LOCKED", out, len);
+		else
+			HnsmText(id, "HUB_STATE_IDLE", out, len);
+	}
+	else if (g_bPaused)
+		HnsmText(id, "HUB_STATE_PAUSED", out, len);
+	else if (g_bPhaseLive)
+		HnsmText(id, "HUB_STATE_LIVE", out, len);
+	else
+		HnsmText(id, "HUB_STATE_PREP", out, len);
+}
+
+HubMain(id)
+{
+	g_iHubScreen[id] = HUB_MAIN;
+
+	new bool:hasSkin = HubHasSkin();
+	new acts[8], count = 0;
+	acts[count++] = HUB_ACT_SIGNUP;
+	acts[count++] = HUB_ACT_INFO;
+	acts[count++] = HUB_ACT_RANK;
+	if (hasSkin)
+		acts[count++] = HUB_ACT_SKIN;
+	acts[count++] = HUB_ACT_STATS;
+	if (hasSkin)
+		acts[count++] = HUB_ACT_CHECKIN;
+	acts[count++] = HUB_ACT_PREF;
+	acts[count++] = HUB_ACT_MORE;
+
+	new st[32], buf[640], n, keys = MENU_KEY_0;
+	HubSignupState(id, st, charsmax(st));
+	n = formatex(buf, charsmax(buf), "\r%L^n", id, "HUB_MAIN_TITLE");
+
+	for (new i = 0; i < count; i++)
+	{
+		new act = acts[i];
+		g_iHubMainAct[id][i] = act;
+		keys |= (1 << i);
+		switch (act)
+		{
+			case HUB_ACT_SIGNUP: n += formatex(buf[n], charsmax(buf) - n, "\r%d. \y%L \y[%s]^n", i + 1, id, "HUB_MAIN_SIGNUP", st);
+			case HUB_ACT_INFO: n += formatex(buf[n], charsmax(buf) - n, "\r%d. \w%L^n", i + 1, id, "HUB_MAIN_INFO");
+			case HUB_ACT_RANK: n += formatex(buf[n], charsmax(buf) - n, "\r%d. \w%L^n", i + 1, id, "HUB_MAIN_RANK");
+			case HUB_ACT_SKIN: n += formatex(buf[n], charsmax(buf) - n, "\r%d. \w%L^n", i + 1, id, "HUB_MAIN_SKIN");
+			case HUB_ACT_STATS: n += formatex(buf[n], charsmax(buf) - n, "\r%d. \w%L^n", i + 1, id, "HUB_MAIN_STATS");
+			case HUB_ACT_CHECKIN: n += formatex(buf[n], charsmax(buf) - n, "\r%d. \w%L^n", i + 1, id, "HUB_MAIN_CHECKIN");
+			case HUB_ACT_PREF: n += formatex(buf[n], charsmax(buf) - n, "\r%d. \w%L^n", i + 1, id, "HUB_MAIN_PREF");
+			case HUB_ACT_MORE: n += formatex(buf[n], charsmax(buf) - n, "\r%d. \w%L^n", i + 1, id, "HUB_MAIN_MORE");
+		}
+		if (((i + 1) % 3 == 0) && (i + 1 < count))
+			n += formatex(buf[n], charsmax(buf) - n, HUB_BAR);
+	}
+	g_iHubMainCount[id] = count;
+
+	n += formatex(buf[n], charsmax(buf) - n, HUB_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r0. \w%L^n", id, "LANG_BACK");
+	HubShow(id, buf, keys);
+}
+
+HubInfo(id)
+{
+	g_iHubScreen[id] = HUB_INFO;
+	new st[32], kind[32], map[32], rounds, buf[640], n;
+	HubMatchState(id, st, charsmax(st));
+	SgKindName(id, g_iSgKind, kind, charsmax(kind));
+	get_mapname(map, charsmax(map));
+	rounds = g_WinCount > 0 ? g_WinCount : get_cvar_num("hns_win_count");
+
+	n = formatex(buf, charsmax(buf), "\r%L^n", id, "HUB_INFO_TITLE");
+	n += formatex(buf[n], charsmax(buf) - n, "\w%L \y[%s]  \w%L \y[%s]^n", id, "HUB_FIELD_STATUS", st, id, "HUB_FIELD_KIND", kind);
+	n += formatex(buf[n], charsmax(buf) - n, "\w%L \y[%d:%d]  \w%L \y[%d]^n", id, "HUB_FIELD_SCORE", gCountCTScore, gCountTScore, id, "HUB_FIELD_TARGET", rounds);
+	n += formatex(buf[n], charsmax(buf) - n, "\w%L \y[%s]^n", id, "HUB_FIELD_MAP", map);
+	n += formatex(buf[n], charsmax(buf) - n, "\r1. \w%L^n", id, "HUB_INFO_CURRENT");
+	n += formatex(buf[n], charsmax(buf) - n, "\r2. \w%L^n", id, "HUB_INFO_RULES");
+	n += formatex(buf[n], charsmax(buf) - n, "\r3. \w%L^n", id, "HUB_INFO_MAPS");
+	n += formatex(buf[n], charsmax(buf) - n, HUB_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r4. \w%L^n", id, "HUB_INFO_RECONTROL");
+	n += formatex(buf[n], charsmax(buf) - n, "\r5. \w%L^n", id, "HUB_INFO_RECENT");
+	n += formatex(buf[n], charsmax(buf) - n, HUB_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r0. \w%L^n", id, "LANG_BACK");
+	HubShow(id, buf, MENU_KEY_1|MENU_KEY_2|MENU_KEY_3|MENU_KEY_4|MENU_KEY_5);
+}
+
+HubRank(id)
+{
+	g_iHubScreen[id] = HUB_RANK;
+	new buf[512], n;
+	n = formatex(buf, charsmax(buf), "\r%L^n", id, "HUB_RANK_TITLE");
+	n += formatex(buf[n], charsmax(buf) - n, "\r1. \w%L^n", id, "HUB_RANK_WINS");
+	n += formatex(buf[n], charsmax(buf) - n, "\r2. \w%L^n", id, "HUB_RANK_PTS");
+	n += formatex(buf[n], charsmax(buf) - n, "\r3. \w%L^n", id, "HUB_RANK_MY");
+	n += formatex(buf[n], charsmax(buf) - n, HUB_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r4. \w%L^n", id, "HUB_RANK_MYPTS");
+	n += formatex(buf[n], charsmax(buf) - n, HUB_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r0. \w%L^n", id, "LANG_BACK");
+	HubShow(id, buf, MENU_KEY_1|MENU_KEY_2|MENU_KEY_3|MENU_KEY_4);
+}
+
+HubStats(id)
+{
+	g_iHubScreen[id] = HUB_STATS;
+	new buf[512], n;
+	n = formatex(buf, charsmax(buf), "\r%L^n", id, "HUB_STATS_TITLE");
+	n += formatex(buf[n], charsmax(buf) - n, "\r1. \w%L^n", id, "HUB_STATS_ROUND");
+	n += formatex(buf[n], charsmax(buf) - n, "\r2. \w%L^n", id, "HUB_STATS_LAST");
+	n += formatex(buf[n], charsmax(buf) - n, "\r3. \w%L^n", id, "HUB_STATS_ME");
+	n += formatex(buf[n], charsmax(buf) - n, HUB_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r4. \w%L^n", id, "HUB_STATS_SCORE");
+	n += formatex(buf[n], charsmax(buf) - n, "\r5. \w%L^n", id, "HUB_STATS_ROUNDS");
+	n += formatex(buf[n], charsmax(buf) - n, "\r6. \w%L^n", id, "HUB_STATS_TIMERS");
+	n += formatex(buf[n], charsmax(buf) - n, HUB_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r0. \w%L^n", id, "LANG_BACK");
+	HubShow(id, buf, MENU_KEY_1|MENU_KEY_2|MENU_KEY_3|MENU_KEY_4|MENU_KEY_5|MENU_KEY_6);
+}
+
+HubRules(id, back)
+{
+	g_iHubScreen[id] = HUB_RULES;
+	g_iHubBack[id] = back;
+	new rounds = g_WinCount > 0 ? g_WinCount : get_cvar_num("hns_win_count");
+	new buf[512], n;
+	n = formatex(buf, charsmax(buf), "\r%L^n", id, "HUB_RULES_TITLE");
+	n += formatex(buf[n], charsmax(buf) - n, "\w%L \y[%L]^n", id, "HUB_RULES_GAME", id, "HUB_RULES_GAME_VAL");
+	n += formatex(buf[n], charsmax(buf) - n, "\w%L \y[%L]^n", id, "HUB_RULES_PLAYERS", id, "HUB_RULES_PLAYERS_VAL");
+	n += formatex(buf[n], charsmax(buf) - n, "\w%L \y[%L]^n", id, "HUB_RULES_WIN", id, "HUB_RULES_WIN_VAL", rounds);
+	n += formatex(buf[n], charsmax(buf) - n, "\w%L \y[%L]^n", id, "HUB_RULES_KINDS", id, "HUB_RULES_KINDS_VAL");
+	n += formatex(buf[n], charsmax(buf) - n, HUB_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r0. \w%L^n", id, "LANG_BACK");
+	HubShow(id, buf, 0);
+}
+
+HubConfigPath(out[], len)
+{
+	new dir[128];
+	get_configsdir(dir, charsmax(dir));
+	formatex(out, len, "%s/hnsm/servers.ini", dir);
+}
+
+bool:HubSrvCheck(const addr[])
+{
+	new len = strlen(addr);
+	if (len < 7 || len > 21)
+		return false;
+
+	new octet = 0, octDigits = 0, dots = 0;
+	new port = 0, portDigits = 0, inPort = 0;
+	for (new i = 0; i < len; i++)
+	{
+		new c = addr[i];
+		if (!inPort)
+		{
+			if (c == '.')
+			{
+				if (octDigits < 1 || octDigits > 3 || octet > 255 || dots >= 3)
+					return false;
+				dots++;
+				octet = 0;
+				octDigits = 0;
+			}
+			else if (c == ':')
+			{
+				if (dots != 3 || octDigits < 1 || octDigits > 3 || octet > 255)
+					return false;
+				inPort = 1;
+			}
+			else if (c >= '0' && c <= '9')
+			{
+				if (++octDigits > 3)
+					return false;
+				octet = octet * 10 + (c - '0');
+			}
+			else
+				return false;
+		}
+		else
+		{
+			if (c < '0' || c > '9' || ++portDigits > 5)
+				return false;
+			port = port * 10 + (c - '0');
+		}
+	}
+	if (!inPort || dots != 3 || octDigits < 1 || octet > 255)
+		return false;
+	return (port >= 1 && port <= 65535);
+}
+
+HubXferLoad()
+{
+	g_iHubSrvCount = 0;
+	new path[160], line[192], name[48], addr[48];
+	HubConfigPath(path, charsmax(path));
+	if (!file_exists(path))
+		return 0;
+
+	new fp = fopen(path, "rt");
+	if (!fp)
+		return 0;
+
+	while (!feof(fp) && g_iHubSrvCount < HUB_XFER_MAX)
+	{
+		fgets(fp, line, charsmax(line));
+		trim(line);
+		if (!line[0] || line[0] == ';' || line[0] == '#')
+			continue;
+
+		new sep = contain(line, "|");
+		if (sep <= 0)
+			continue;
+
+		copyc(name, charsmax(name), line, '|');
+		copy(addr, charsmax(addr), line[sep + 1]);
+		trim(name);
+		trim(addr);
+		if (!name[0])
+			continue;
+
+		new idx = g_iHubSrvCount;
+		copy(g_szHubSrvName[idx], charsmax(g_szHubSrvName[]), name);
+		if (!addr[0])
+			g_iHubSrvState[idx] = HUB_SRV_EMPTY;
+		else if (HubSrvCheck(addr))
+		{
+			copy(g_szHubSrvAddr[idx], charsmax(g_szHubSrvAddr[]), addr);
+			g_iHubSrvState[idx] = HUB_SRV_OK;
+		}
+		else
+			g_iHubSrvState[idx] = HUB_SRV_BAD;
+		g_iHubSrvCount++;
+	}
+	fclose(fp);
+	return g_iHubSrvCount;
+}
+
+public HubSrvPollTick()
+{
+	HubSrvPoll();
+}
+
+HubSrvPoll()
+{
+	if (g_bHubSrvQuery || g_hSgSql == Empty_Handle)
+		return;
+	if (g_iHubSrvCount <= 0)
+		HubXferLoad();
+	if (g_iHubSrvCount <= 0)
+		return;
+
+	new q[192];
+	formatex(q, charsmax(q), "SELECT addr,map,players,maxplayers FROM hns_servers WHERE updated > %d", get_systime() - 120);
+	g_bHubSrvQuery = true;
+	SQL_ThreadQuery(g_hSgSql, "HubSrvPollDone", q);
+}
+
+public HubSrvPollDone(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime)
+{
+	g_bHubSrvQuery = false;
+	if (failstate != TQUERY_SUCCESS)
+		return;
+
+	for (new i = 0; i < g_iHubSrvCount; i++)
+	{
+		g_bHubSrvOnline[i] = false;
+		g_iHubSrvPlayers[i] = 0;
+		g_iHubSrvMax[i] = 0;
+		g_szHubSrvMap[i][0] = 0;
+	}
+
+	while (SQL_MoreResults(query))
+	{
+		new szAddr[64], szMap[32];
+		SQL_ReadResult(query, 0, szAddr, charsmax(szAddr));
+		SQL_ReadResult(query, 1, szMap, charsmax(szMap));
+		new iPlayers = SQL_ReadResult(query, 2);
+		new iMax = SQL_ReadResult(query, 3);
+		for (new i = 0; i < g_iHubSrvCount; i++)
+		{
+			if (!equali(g_szHubSrvAddr[i], szAddr))
+				continue;
+			g_bHubSrvOnline[i] = true;
+			g_iHubSrvPlayers[i] = iPlayers;
+			g_iHubSrvMax[i] = iMax > 0 ? iMax : 24;
+			copy(g_szHubSrvMap[i], charsmax(g_szHubSrvMap[]), szMap);
+			break;
+		}
+		SQL_NextRow(query);
+	}
+	g_bHubSrvSynced = true;
+
+	for (new i = 1; i <= MaxClients; i++)
+	{
+		if (!g_bHubXferAsk[i])
+			continue;
+		g_bHubXferAsk[i] = false;
+		if (is_user_connected(i) && g_iHubScreen[i] == HUB_XFER)
+			HubXferList(i);
+	}
+}
+
+HubXferList(id)
+{
+	g_iHubScreen[id] = HUB_XFER;
+	new path[160], buf[1024], n, keys = 0;
+	HubConfigPath(path, charsmax(path));
+	new count = HubXferLoad();
+
+	if (!count)
+	{
+		new exists = file_exists(path);
+		n = formatex(buf, charsmax(buf), "\r%L^n", id, "HUB_XFER_TITLE");
+		if (exists)
+			n += formatex(buf[n], charsmax(buf) - n, "\w%L^n", id, "HUB_XFER_NONE");
+		else
+			n += formatex(buf[n], charsmax(buf) - n, "\w%L^n", id, "HUB_XFER_NOFILE");
+		n += formatex(buf[n], charsmax(buf) - n, "\w%L \y[%s]^n", id, "HUB_XFER_PATH", path);
+		n += formatex(buf[n], charsmax(buf) - n, "\w%L \y[%L]^n", id, "HUB_XFER_FORMAT_LABEL", id, "HUB_XFER_FORMAT_VAL");
+		n += formatex(buf[n], charsmax(buf) - n, "\w%L \y[%L]^n", id, "HUB_XFER_COMMENT_LABEL", id, "HUB_XFER_COMMENT_VAL");
+		n += formatex(buf[n], charsmax(buf) - n, HUB_BAR);
+		n += formatex(buf[n], charsmax(buf) - n, "\r0. \w%L^n", id, "LANG_BACK");
+		HubShow(id, buf, 0);
+		return;
+	}
+
+	new pages = (count + HUB_XFER_PER_PAGE - 1) / HUB_XFER_PER_PAGE;
+	new page = g_iHubXferPage[id];
+	if (page < 0)
+		page = 0;
+	if (page >= pages)
+		page = pages - 1;
+	g_iHubXferPage[id] = page;
+
+	if (pages > 1)
+		n = formatex(buf, charsmax(buf), "\r%L \w[%d/%d]^n", id, "HUB_XFER_TITLE", page + 1, pages);
+	else
+		n = formatex(buf, charsmax(buf), "\r%L^n", id, "HUB_XFER_TITLE");
+
+	new start = page * HUB_XFER_PER_PAGE;
+	new pageItems = count - start;
+	if (pageItems > HUB_XFER_PER_PAGE)
+		pageItems = HUB_XFER_PER_PAGE;
+	for (new k = 0; k < pageItems; k++)
+	{
+		new idx = start + k;
+		if (g_iHubSrvState[idx] == HUB_SRV_OK)
+		{
+			if (g_bHubSrvOnline[idx])
+			{
+				new szMap[24];
+				copy(szMap, charsmax(szMap), g_szHubSrvMap[idx]);
+				if (!szMap[0])
+					copy(szMap, charsmax(szMap), "-");
+				n += formatex(buf[n], charsmax(buf) - n, "\r%d. \w%s \y%d/%d \w%s^n", k + 1, g_szHubSrvName[idx], g_iHubSrvPlayers[idx], g_iHubSrvMax[idx], szMap);
+			}
+			else if (g_bHubSrvSynced)
+				n += formatex(buf[n], charsmax(buf) - n, "\r%d. \w%s \d%L^n", k + 1, g_szHubSrvName[idx], id, "HUB_XFER_OFFLINE");
+			else
+				n += formatex(buf[n], charsmax(buf) - n, "\r%d. \w%s \d%L^n", k + 1, g_szHubSrvName[idx], id, "HUB_XFER_SYNC");
+			keys |= (1 << k);
+		}
+		else
+		{
+			new label[32];
+			HnsmText(id, g_iHubSrvState[idx] == HUB_SRV_EMPTY ? "HUB_XFER_EMPTY" : "HUB_XFER_BAD", label, charsmax(label));
+			n += formatex(buf[n], charsmax(buf) - n, "\w%d. %s [%s]^n", k + 1, g_szHubSrvName[idx], label);
+		}
+		if ((k == 2 && pageItems > 3) || (k == 5 && pageItems > 6))
+			n += formatex(buf[n], charsmax(buf) - n, HUB_BAR);
+	}
+
+	if (pages > 1)
+	{
+		n += formatex(buf[n], charsmax(buf) - n, HUB_BAR);
+		if (page > 0)
+		{
+			n += formatex(buf[n], charsmax(buf) - n, "\r8. \w%L^n", id, "COMMON_PREV");
+			keys |= MENU_KEY_8;
+		}
+		else
+			n += formatex(buf[n], charsmax(buf) - n, "\w8. %L^n", id, "COMMON_PREV");
+		if (page < pages - 1)
+		{
+			n += formatex(buf[n], charsmax(buf) - n, "\r9. \w%L^n", id, "COMMON_NEXT");
+			keys |= MENU_KEY_9;
+		}
+		else
+			n += formatex(buf[n], charsmax(buf) - n, "\w9. %L^n", id, "COMMON_NEXT");
+	}
+	n += formatex(buf[n], charsmax(buf) - n, HUB_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r0. \w%L^n", id, "LANG_BACK");
+	HubShow(id, buf, keys);
+}
+
+HubXferConfirm(id)
+{
+	g_iHubScreen[id] = HUB_XFER_CONFIRM;
+	new buf[512], n;
+	n = formatex(buf, charsmax(buf), "\r%L^n", id, "HUB_XFER_CONFIRM_TITLE");
+	n += formatex(buf[n], charsmax(buf) - n, "\w%L \y[%s]^n", id, "HUB_FIELD_TARGET", g_szHubXferName[id]);
+	n += formatex(buf[n], charsmax(buf) - n, "\w%L \y[%s]^n", id, "HUB_FIELD_ADDR", g_szHubXferAddr[id]);
+	n += formatex(buf[n], charsmax(buf) - n, HUB_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r1. \y%L^n", id, "HUB_XFER_YES");
+	n += formatex(buf[n], charsmax(buf) - n, "\r2. \w%L^n", id, "HUB_XFER_NO");
+	n += formatex(buf[n], charsmax(buf) - n, HUB_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r0. \w%L^n", id, "LANG_BACK");
+	HubShow(id, buf, MENU_KEY_1|MENU_KEY_2);
+}
+
+HubOnlineCount()
+{
+	new count = 0;
+	for (new i = 1; i <= MaxClients; i++)
+	{
+		if (!is_user_connected(i) || is_user_bot(i) || is_user_hltv(i))
+			continue;
+		count++;
+	}
+	return count;
+}
+
+HubServerInfo(id)
+{
+	g_iHubScreen[id] = HUB_SERVER;
+	new host[64], map[32], st[32], kind[32], buf[768], n;
+	get_cvar_string("hostname", host, charsmax(host));
+	if (!host[0])
+		HnsmText(id, "HUB_SERVER_UNSET", host, charsmax(host));
+	get_mapname(map, charsmax(map));
+	new secs = floatround(get_gametime(), floatround_floor);
+	if (secs < 0)
+		secs = 0;
+	HubMatchState(id, st, charsmax(st));
+	SgKindName(id, g_iSgKind, kind, charsmax(kind));
+
+	n = formatex(buf, charsmax(buf), "\r%L^n", id, "HUB_SERVER_TITLE");
+	n += formatex(buf[n], charsmax(buf) - n, "\r1. \w%L \y[%s]^n", id, "HUB_SERVER_HOST", host);
+	n += formatex(buf[n], charsmax(buf) - n, "\r2. \w%L \y[%s]^n", id, "HUB_SERVER_MAP", map);
+	n += formatex(buf[n], charsmax(buf) - n, "\r3. \w%L \y[%d/%d]^n", id, "HUB_SERVER_ONLINE", HubOnlineCount(), get_maxplayers());
+	n += formatex(buf[n], charsmax(buf) - n, HUB_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r4. \w%L \y[%s]^n", id, "HUB_SERVER_VERSION", HNSM_VERSION);
+	n += formatex(buf[n], charsmax(buf) - n, "\r5. \w%L \y[%02d:%02d:%02d]^n", id, "HUB_SERVER_UPTIME", secs / 3600, (secs / 60) % 60, secs % 60);
+	n += formatex(buf[n], charsmax(buf) - n, "\r6. \w%L \y[%s]^n", id, "HUB_SERVER_STATUS", st);
+	n += formatex(buf[n], charsmax(buf) - n, HUB_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r7. \w%L \y[%s]^n", id, "HUB_SERVER_KIND", kind);
+	n += formatex(buf[n], charsmax(buf) - n, "\r8. \w%L \y[%d:%d]^n", id, "HUB_SERVER_SCORE", gCountCTScore, gCountTScore);
+	n += formatex(buf[n], charsmax(buf) - n, HUB_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r0. \w%L^n", id, "LANG_BACK");
+	HubShow(id, buf, 0);
+}
+
+HubHelpLine(id, buf[], blen, &n, idx, const key[])
+{
+	n += formatex(buf[n], blen - n, "\r%d. \w%L^n", idx, id, key);
+}
+
+HubHelpShow(id, page)
+{
+	g_iHubScreen[id] = HUB_HELP;
+	if (page < 0)
+		page = 0;
+	if (page >= HUB_HELP_PAGES)
+		page = HUB_HELP_PAGES - 1;
+	g_iHubHelpPage[id] = page;
+
+	new group[32], pg, total;
+	if (page < 4)
+	{
+		HnsmText(id, "HUB_HELP_PLAYER_CMDS", group, charsmax(group));
+		pg = page + 1;
+		total = 4;
+	}
+	else
+	{
+		HnsmText(id, "HUB_HELP_ADMIN_CMDS", group, charsmax(group));
+		pg = page - 3;
+		total = 2;
+	}
+
+	new buf[1024], n, keys = 0;
+	n = formatex(buf, charsmax(buf), "\r%L · %s \w[%d/%d]^n", id, "HUB_HELP_TITLE", group, pg, total);
+	switch (page)
+	{
+		case 0:
+		{
+			HubHelpLine(id, buf, charsmax(buf), n, 1, "HUB_HELP_MENU");
+			HubHelpLine(id, buf, charsmax(buf), n, 2, "HUB_HELP_SGMENU");
+			HubHelpLine(id, buf, charsmax(buf), n, 3, "HUB_HELP_SIGNUP");
+			n += formatex(buf[n], charsmax(buf) - n, HUB_BAR);
+			HubHelpLine(id, buf, charsmax(buf), n, 4, "HUB_HELP_SIGNUPLIST");
+			HubHelpLine(id, buf, charsmax(buf), n, 5, "HUB_HELP_STATS");
+			HubHelpLine(id, buf, charsmax(buf), n, 6, "HUB_HELP_RANK");
+			n += formatex(buf[n], charsmax(buf) - n, HUB_BAR);
+			HubHelpLine(id, buf, charsmax(buf), n, 7, "HUB_HELP_PTS");
+		}
+		case 1:
+		{
+			HubHelpLine(id, buf, charsmax(buf), n, 1, "HUB_HELP_ROUNDS");
+			HubHelpLine(id, buf, charsmax(buf), n, 2, "HUB_HELP_QUERY");
+			HubHelpLine(id, buf, charsmax(buf), n, 3, "HUB_HELP_RULES");
+			n += formatex(buf[n], charsmax(buf) - n, HUB_BAR);
+			HubHelpLine(id, buf, charsmax(buf), n, 4, "HUB_HELP_MAPS");
+			HubHelpLine(id, buf, charsmax(buf), n, 5, "HUB_HELP_RECONTROL");
+			HubHelpLine(id, buf, charsmax(buf), n, 6, "HUB_HELP_SPEC");
+			n += formatex(buf[n], charsmax(buf) - n, HUB_BAR);
+			HubHelpLine(id, buf, charsmax(buf), n, 7, "HUB_HELP_NP");
+		}
+		case 2:
+		{
+			HubHelpLine(id, buf, charsmax(buf), n, 1, "HUB_HELP_TRAINING");
+			HubHelpLine(id, buf, charsmax(buf), n, 2, "HUB_HELP_CP");
+			HubHelpLine(id, buf, charsmax(buf), n, 3, "HUB_HELP_GC");
+			n += formatex(buf[n], charsmax(buf) - n, HUB_BAR);
+			HubHelpLine(id, buf, charsmax(buf), n, 4, "HUB_HELP_NC");
+			HubHelpLine(id, buf, charsmax(buf), n, 5, "HUB_HELP_SP");
+		}
+		case 3:
+		{
+			HubHelpLine(id, buf, charsmax(buf), n, 1, "HUB_HELP_PF");
+			HubHelpLine(id, buf, charsmax(buf), n, 2, "HUB_HELP_SHOWPRE");
+			HubHelpLine(id, buf, charsmax(buf), n, 3, "HUB_HELP_SHOWDMG");
+			n += formatex(buf[n], charsmax(buf) - n, HUB_BAR);
+			HubHelpLine(id, buf, charsmax(buf), n, 4, "HUB_HELP_SPECLIST");
+			HubHelpLine(id, buf, charsmax(buf), n, 5, "HUB_HELP_SPEED");
+		}
+		case 4:
+		{
+			HubHelpLine(id, buf, charsmax(buf), n, 1, "HUB_HELP_AD");
+			HubHelpLine(id, buf, charsmax(buf), n, 2, "HUB_HELP_PAUSE");
+			HubHelpLine(id, buf, charsmax(buf), n, 3, "HUB_HELP_RR");
+			n += formatex(buf[n], charsmax(buf) - n, HUB_BAR);
+			HubHelpLine(id, buf, charsmax(buf), n, 4, "HUB_HELP_SGOPEN");
+			HubHelpLine(id, buf, charsmax(buf), n, 5, "HUB_HELP_SGSIZE");
+			HubHelpLine(id, buf, charsmax(buf), n, 6, "HUB_HELP_SGREBAL");
+			n += formatex(buf[n], charsmax(buf) - n, HUB_BAR);
+			HubHelpLine(id, buf, charsmax(buf), n, 7, "HUB_HELP_SGSTART");
+		}
+		default:
+		{
+			HubHelpLine(id, buf, charsmax(buf), n, 1, "HUB_HELP_MIXBAN");
+			HubHelpLine(id, buf, charsmax(buf), n, 2, "HUB_HELP_AA");
+			HubHelpLine(id, buf, charsmax(buf), n, 3, "HUB_HELP_SPECALL");
+			n += formatex(buf[n], charsmax(buf) - n, HUB_BAR);
+			HubHelpLine(id, buf, charsmax(buf), n, 4, "HUB_HELP_TTALL");
+			HubHelpLine(id, buf, charsmax(buf), n, 5, "HUB_HELP_BLD");
+			HubHelpLine(id, buf, charsmax(buf), n, 6, "HUB_HELP_TRAINMODE");
+		}
+	}
+
+	n += formatex(buf[n], charsmax(buf) - n, HUB_BAR);
+	if (page > 0)
+	{
+		n += formatex(buf[n], charsmax(buf) - n, "\r8. \w%L^n", id, "COMMON_PREV");
+		keys |= MENU_KEY_8;
+	}
+	else
+		n += formatex(buf[n], charsmax(buf) - n, "\w8. %L^n", id, "COMMON_PREV");
+	if (page < HUB_HELP_PAGES - 1)
+	{
+		n += formatex(buf[n], charsmax(buf) - n, "\r9. \w%L^n", id, "COMMON_NEXT");
+		keys |= MENU_KEY_9;
+	}
+	else
+		n += formatex(buf[n], charsmax(buf) - n, "\w9. %L^n", id, "COMMON_NEXT");
+	n += formatex(buf[n], charsmax(buf) - n, HUB_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r0. \w%L^n", id, "LANG_BACK");
+	HubShow(id, buf, keys);
+}
+
+HubHideKnifeOn(id)
+{
+	new szValue[4];
+	get_user_info(id, "_hknife", szValue, charsmax(szValue));
+	return szValue[0] == '1';
+}
+
+HubRefreshKnifeView(id)
+{
+	if (!is_user_alive(id) || get_user_weapon(id) != CSW_KNIFE)
+		return;
+
+	new ent = get_member(id, m_pActiveItem);
+	if (is_nullent(ent))
+		return;
+
+	ExecuteHamB(Ham_Item_Deploy, ent);
+}
+
+HubToggleHideKnife(id)
+{
+	new bool:on = !HubHideKnifeOn(id);
+	set_user_info(id, "_hknife", on ? "1" : "0");
+	client_cmd(id, "setinfo _hknife %d", on ? 1 : 0);
+	HubRefreshKnifeView(id);
+}
+
+HubPref(id)
+{
+	g_iHubScreen[id] = HUB_PREF;
+	new buf[640], n, szLang[64];
+	HnsmLangText(id, "HUB_PREF_LANGUAGE", szLang, charsmax(szLang));
+	n = formatex(buf, charsmax(buf), "\r%L^n", id, "HUB_PREF_TITLE");
+	n += formatex(buf[n], charsmax(buf) - n, "\r1. \w%L \w(/pf)^n", id, "HUB_PREF_PF");
+	n += formatex(buf[n], charsmax(buf) - n, "\r2. \w%L \w(/pts)^n", id, "HUB_PREF_POINTS");
+	n += formatex(buf[n], charsmax(buf) - n, "\r3. \w%L \w(/rank)^n", id, "HUB_PREF_RANK");
+	n += formatex(buf[n], charsmax(buf) - n, HUB_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r4. \w%L \w(/showdmg)^n", id, "HUB_PREF_SHOWDMG");
+	n += formatex(buf[n], charsmax(buf) - n, "\r5. \w%L \w(/speclist)^n", id, "HUB_PREF_SPECLIST");
+	n += formatex(buf[n], charsmax(buf) - n, HUB_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r6. \w%L \w(/speed)^n", id, "HUB_PREF_SPEED");
+	n += formatex(buf[n], charsmax(buf) - n, "\r7. \w%s^n", szLang);
+	if (HubHideKnifeOn(id))
+		n += formatex(buf[n], charsmax(buf) - n, "\r8. \w%L^n", id, "HUB_PREF_HIDEKNIFE_ON");
+	else
+		n += formatex(buf[n], charsmax(buf) - n, "\r8. \w%L^n", id, "HUB_PREF_HIDEKNIFE_OFF");
+	n += formatex(buf[n], charsmax(buf) - n, "\r9. \w%L^n", id, "HUB_PREF_VOICEBLOCK");
+	n += formatex(buf[n], charsmax(buf) - n, HUB_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r0. \w%L^n", id, "LANG_BACK");
+	HubShow(id, buf, MENU_KEY_1|MENU_KEY_2|MENU_KEY_3|MENU_KEY_4|MENU_KEY_5|MENU_KEY_6|MENU_KEY_7|MENU_KEY_8|MENU_KEY_9);
+}
+
+HubMore(id)
+{
+	g_iHubScreen[id] = HUB_MORE;
+	new admin = SgIsAdmin(id) != 0;
+	new buf[640], n;
+	new keys = MENU_KEY_1|MENU_KEY_2|MENU_KEY_3|MENU_KEY_4|MENU_KEY_5|MENU_KEY_6|MENU_KEY_7;
+	n = formatex(buf, charsmax(buf), "\r%L^n", id, "HUB_MORE_TITLE");
+	n += formatex(buf[n], charsmax(buf) - n, "\r1. \w%L^n", id, "HUB_MORE_TRAIN");
+	n += formatex(buf[n], charsmax(buf) - n, "\r2. \w%L^n", id, "HUB_MORE_SPEC");
+	n += formatex(buf[n], charsmax(buf) - n, "\r3. \w%L^n", id, "HUB_MORE_XFER");
+	n += formatex(buf[n], charsmax(buf) - n, HUB_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r4. \w%L^n", id, "HUB_MORE_SERVER");
+	n += formatex(buf[n], charsmax(buf) - n, "\r5. \w%L^n", id, "HUB_MORE_HELP");
+	n += formatex(buf[n], charsmax(buf) - n, "\r6. \w%L^n", id, "HUB_MORE_RULES");
+	n += formatex(buf[n], charsmax(buf) - n, HUB_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r7. \w%L^n", id, "HUB_MORE_MAPS");
+	if (admin)
+	{
+		n += formatex(buf[n], charsmax(buf) - n, "\r8. \r%L^n", id, "HUB_MORE_ADMIN");
+		keys |= MENU_KEY_8;
+	}
+	n += formatex(buf[n], charsmax(buf) - n, HUB_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r0. \w%L^n", id, "LANG_BACK");
+	HubShow(id, buf, keys);
+}
+
+HubAdmin(id)
+{
+	if (!SgIsAdmin(id))
+	{
+		SgDeny(id);
+		HubMore(id);
+		return;
+	}
+	g_iHubScreen[id] = HUB_ADMIN;
+	new buf[768], n, modeStr[32];
+	if (Match_fun)
+		HnsmText(id, "MATCH_MODE_TRAIN", modeStr, charsmax(modeStr));
+	else
+		HnsmText(id, "MATCH_MODE_PUBLIC", modeStr, charsmax(modeStr));
+	n = formatex(buf, charsmax(buf), "\r%L^n", id, "HUB_ADMIN_TITLE");
+	n += formatex(buf[n], charsmax(buf) - n, "\r1. \r%L^n", id, "HUB_ADMIN_MATCH");
+	n += formatex(buf[n], charsmax(buf) - n, "\r2. \r%L^n", id, "HUB_ADMIN_SIGNUP");
+	n += formatex(buf[n], charsmax(buf) - n, "\r3. \r%L^n", id, "HUB_ADMIN_BAN");
+	n += formatex(buf[n], charsmax(buf) - n, HUB_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r4. \r%L^n", id, "HUB_ADMIN_UNBAN");
+	n += formatex(buf[n], charsmax(buf) - n, HUB_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r5. \r%L^n", id, "HUB_ADMIN_PLAYER");
+	n += formatex(buf[n], charsmax(buf) - n, "\r6. \r%L^n", id, "HUB_ADMIN_BANLIST");
+	n += formatex(buf[n], charsmax(buf) - n, "\r7. \r%L^n", id, "HUB_ADMIN_AC");
+	n += formatex(buf[n], charsmax(buf) - n, "\r8. \r%L^n", id, "HUB_ADMIN_WTOOLS");
+	n += formatex(buf[n], charsmax(buf) - n, "\r9. \w%L \y[%s]^n", id, "HUB_ADMIN_TRAIN", modeStr);
+	n += formatex(buf[n], charsmax(buf) - n, HUB_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r0. \w%L^n", id, "LANG_BACK");
+	HubShow(id, buf, MENU_KEY_1|MENU_KEY_2|MENU_KEY_3|MENU_KEY_4|MENU_KEY_5|MENU_KEY_6|MENU_KEY_7|MENU_KEY_8|MENU_KEY_9);
+}
+
+HubAdminWTools(id)
+{
+	if (!SgIsAdmin(id))
+	{
+		SgDeny(id);
+		HubAdmin(id);
+		return;
+	}
+	g_iHubScreen[id] = HUB_WTOOLS;
+	new buf[512], n;
+	n = formatex(buf, charsmax(buf), "\r%L^n", id, "HUB_ADMIN_WTOOLS_TITLE");
+	n += formatex(buf[n], charsmax(buf) - n, "\r1. \w%L^n", id, "HUB_ADMIN_WT_SPECALL");
+	n += formatex(buf[n], charsmax(buf) - n, "\r2. \w%L^n", id, "HUB_ADMIN_WT_TTALL");
+	n += formatex(buf[n], charsmax(buf) - n, "\r3. \w%L^n", id, "HUB_ADMIN_WT_CTALL");
+	n += formatex(buf[n], charsmax(buf) - n, HUB_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r4. \w%L^n", id, "HUB_ADMIN_WT_AA10");
+	n += formatex(buf[n], charsmax(buf) - n, "\r5. \w%L^n", id, "HUB_ADMIN_WT_AA100");
+	n += formatex(buf[n], charsmax(buf) - n, "\r6. \w%L^n", id, "HUB_ADMIN_WT_AA255");
+	n += formatex(buf[n], charsmax(buf) - n, HUB_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r0. \w%L^n", id, "LANG_BACK");
+	HubShow(id, buf, MENU_KEY_1|MENU_KEY_2|MENU_KEY_3|MENU_KEY_4|MENU_KEY_5|MENU_KEY_6);
+}
+
+public HubHandler(id, key)
+{
+	if (!is_user_connected(id))
+		return PLUGIN_HANDLED;
+
+	switch (g_iHubScreen[id])
+	{
+		case HUB_MAIN:
+		{
+			if (key == 9 || key >= g_iHubMainCount[id])
+				return PLUGIN_HANDLED;
+			switch (g_iHubMainAct[id][key])
+			{
+				case HUB_ACT_SIGNUP: SgMenuOpen(id);
+				case HUB_ACT_INFO: HubInfo(id);
+				case HUB_ACT_RANK: HubRank(id);
+				case HUB_ACT_SKIN:
+				{
+					if (HubHasSkin())
+						hns_skin_open(id);
+					else
+						client_cmd(id, "say /skin");
+				}
+				case HUB_ACT_STATS: HubStats(id);
+				case HUB_ACT_CHECKIN:
+				{
+					if (!HnsmCallPluginId("HnsSkin.amxx", "CmdCheckin", id))
+						client_cmd(id, "say /checkin");
+				}
+				case HUB_ACT_PREF: HubPref(id);
+				case HUB_ACT_MORE: HubMore(id);
+			}
+			return PLUGIN_HANDLED;
+		}
+		case HUB_INFO:
+		{
+			if (key == 9)
+			{
+				HubMain(id);
+				return PLUGIN_HANDLED;
+			}
+			switch (key)
+			{
+				case 0: HnsmOpenPluginMenu(id, "hnsm_social.amxx", "Cmd_Query", "say /hnsquery");
+				case 1: HubRules(id, HUB_INFO);
+				case 2: HnsmOpenPluginMenu(id, "hnsm_tools.amxx", "Cmd_Maps", "say /maps");
+				case 3: HnsmOpenPluginMenu(id, "hnsm_social.amxx", "Cmd_Recontrol", "say /recontrol");
+				case 4: HnsmOpenPluginMenu(id, "hnsm_stats.amxx", "Cmd_Last", "say /last");
+			}
+			return PLUGIN_HANDLED;
+		}
+		case HUB_RANK:
+		{
+			if (key == 9)
+			{
+				HubMain(id);
+				return PLUGIN_HANDLED;
+			}
+			switch (key)
+			{
+				case 0: HnsmOpenPluginMenu(id, "hnsm_stats.amxx", "Cmd_Top", "say /top");
+				case 1: HnsmOpenPluginMenu(id, "hnsm_stats.amxx", "Cmd_TopPts", "say /toppts");
+				case 2: HnsmOpenPluginMenu(id, "hnsm_stats.amxx", "Cmd_Rank", "say /rank");
+				case 3: HnsmOpenPluginMenu(id, "hnsm_stats.amxx", "Cmd_Pts", "say /pts");
+			}
+			return PLUGIN_HANDLED;
+		}
+		case HUB_STATS:
+		{
+			if (key == 9)
+			{
+				HubMain(id);
+				return PLUGIN_HANDLED;
+			}
+			switch (key)
+			{
+				case 0: HnsmOpenPluginMenu(id, "hnsm_stats.amxx", "Cmd_Stats", "say /stats");
+				case 1: HnsmOpenPluginMenu(id, "hnsm_stats.amxx", "Cmd_Last", "say /last");
+				case 2: HnsmOpenPluginMenu(id, "hnsm_stats.amxx", "Cmd_Rank", "say /rank");
+				case 3: HnsmOpenPluginMenu(id, "hnsm_social.amxx", "Cmd_Query", "say /hnsquery");
+				case 4: HnsmOpenPluginMenu(id, "hnsm_stats.amxx", "Cmd_Rounds", "say /rounds");
+				case 5: HnsmOpenPluginMenu(id, "hnsm_stats.amxx", "Cmd_Timers", "say /timers");
+			}
+			return PLUGIN_HANDLED;
+		}
+		case HUB_MORE:
+		{
+			if (key == 9)
+			{
+				HubMain(id);
+				return PLUGIN_HANDLED;
+			}
+			switch (key)
+			{
+				case 0: HnsmOpenPluginMenu(id, "hnsm_training.amxx", "Train_Menu", "say /training");
+				case 1: client_spec(id);
+				case 2:
+				{
+					g_bHubXferAsk[id] = true;
+					HubSrvPoll();
+					HubXferList(id);
+				}
+				case 3: HubServerInfo(id);
+				case 4: HubHelpShow(id, 0);
+				case 5: HubRules(id, HUB_MORE);
+				case 6: HnsmOpenPluginMenu(id, "hnsm_tools.amxx", "Cmd_Maps", "say /maps");
+				case 7:
+				{
+					if (!SgIsAdmin(id))
+					{
+						SgDeny(id);
+						return PLUGIN_HANDLED;
+					}
+					HubAdmin(id);
+				}
+			}
+			return PLUGIN_HANDLED;
+		}
+		case HUB_PREF:
+		{
+			if (key == 9)
+			{
+				HubMain(id);
+				return PLUGIN_HANDLED;
+			}
+			switch (key)
+			{
+				case 0: HnsmOpenPluginMenu(id, "hnsm_prefog.amxx", "Cmd_Menu", "say /pf");
+				case 1: HnsmOpenPluginMenu(id, "hnsm_stats.amxx", "Cmd_Pts", "say /pts");
+				case 2: HnsmOpenPluginMenu(id, "hnsm_stats.amxx", "Cmd_Rank", "say /rank");
+				case 3: HnsmOpenPluginMenu(id, "hnsm_tools.amxx", "Cmd_ShowDmg", "say /showdmg");
+				case 4: HnsmOpenPluginMenu(id, "specinfo.amxx", "toggle_list", "say /speclist");
+				case 5: HnsmOpenPluginMenu(id, "hnsm_prefog.amxx", "Cmd_ToggleSpeed", "say /speed");
+				case 6: HubLang(id);
+				case 7:
+				{
+					HubToggleHideKnife(id);
+					HubPref(id);
+				}
+				case 8: HubVoice(id);
+			}
+			return PLUGIN_HANDLED;
+		}
+		case HUB_VOICE:
+		{
+			HnsmVoiceMenuKey(id, key);
+			return PLUGIN_HANDLED;
+		}
+		case HUB_LANG:
+		{
+			if (key == 9)
+			{
+				HubPref(id);
+				return PLUGIN_HANDLED;
+			}
+			if (key >= 0 && key <= 3)
+			{
+				HnsmLangSelect(id, key);
+				HubLang(id);
+			}
+			return PLUGIN_HANDLED;
+		}
+		case HUB_XFER:
+		{
+			if (key == 9)
+			{
+				HubMore(id);
+				return PLUGIN_HANDLED;
+			}
+			if (key < 0 || key >= HUB_XFER_PER_PAGE)
+				return PLUGIN_HANDLED;
+
+			new idx = g_iHubXferPage[id] * HUB_XFER_PER_PAGE + key;
+			if (idx >= 0 && idx < g_iHubSrvCount && g_iHubSrvState[idx] == HUB_SRV_OK)
+			{
+				copy(g_szHubXferName[id], charsmax(g_szHubXferName[]), g_szHubSrvName[idx]);
+				copy(g_szHubXferAddr[id], charsmax(g_szHubXferAddr[]), g_szHubSrvAddr[idx]);
+				HubXferConfirm(id);
+			}
+			return PLUGIN_HANDLED;
+		}
+		case HUB_XFER_CONFIRM:
+		{
+			if (key == 0)
+			{
+				if (HubSrvCheck(g_szHubXferAddr[id]))
+				{
+					hnsm_say(id, "HUB_XFER_CONNECTING", g_szHubXferName[id]);
+					client_cmd(id, "connect %s", g_szHubXferAddr[id]);
+				}
+				else
+					HubXferList(id);
+			}
+			else if (key == 1 || key == 9)
+				HubXferList(id);
+			return PLUGIN_HANDLED;
+		}
+		case HUB_SERVER:
+		{
+			if (key == 9)
+				HubMore(id);
+			return PLUGIN_HANDLED;
+		}
+		case HUB_HELP:
+		{
+			if (key == 9)
+			{
+				HubMore(id);
+				return PLUGIN_HANDLED;
+			}
+			if (key == 7)
+			{
+				HubHelpShow(id, g_iHubHelpPage[id] - 1);
+				return PLUGIN_HANDLED;
+			}
+			if (key == 8)
+			{
+				HubHelpShow(id, g_iHubHelpPage[id] + 1);
+				return PLUGIN_HANDLED;
+			}
+			return PLUGIN_HANDLED;
+		}
+		case HUB_ADMIN:
+		{
+			if (key == 9)
+			{
+				HubMore(id);
+				return PLUGIN_HANDLED;
+			}
+			if (!SgIsAdmin(id))
+			{
+				SgDeny(id);
+				HubMain(id);
+				return PLUGIN_HANDLED;
+			}
+			switch (key)
+			{
+				case 0: Match_Menu(id);
+				case 1:
+				{
+					g_iSgMenuPage[id] = 0;
+					SgMenuOpen(id);
+				}
+				case 2: HnsmOpenPluginMenu(id, "hnsm_staff.amxx", "Cmd_MixBan", "say /mixban");
+				case 3: HnsmOpenPluginMenu(id, "hnsm_staff.amxx", "Cmd_UnMixBan", "say /unmixban");
+				case 4: HnsmOpenPluginMenu(id, "HnsPlayerAdmin.amxx", "CmdMenu", "hns_playermenu");
+				case 5: HnsmOpenPluginMenu(id, "bigmaac_ban.amxx", "CmdMenu", "say /ban");
+				case 6: HnsmOpenPluginMenu(id, "gtr_ac_manager.amxx", "CmdOpen", "amx_acmenu");
+				case 7: HubAdminWTools(id);
+				case 8:
+				{
+					SetTrainMode(!Match_fun, id);
+					HubAdmin(id);
+				}
+			}
+			return PLUGIN_HANDLED;
+		}
+		case HUB_WTOOLS:
+		{
+			if (key == 9)
+			{
+				HubAdmin(id);
+				return PLUGIN_HANDLED;
+			}
+			if (!SgIsAdmin(id))
+			{
+				SgDeny(id);
+				HubAdmin(id);
+				return PLUGIN_HANDLED;
+			}
+			switch (key)
+			{
+				case 0: HnsmOpenPluginMenu(id, "hnsm_tools.amxx", "Cmd_SpecAll", "say /specall");
+				case 1: HnsmOpenPluginMenu(id, "hnsm_tools.amxx", "Cmd_TtAll", "say /ttall");
+				case 2: HnsmOpenPluginMenu(id, "hnsm_tools.amxx", "Cmd_CtAll", "say /ctall");
+				case 3: HnsmOpenPluginMenu(id, "hnsm_tools.amxx", "Cmd_Aa10", "say /aa10");
+				case 4: HnsmOpenPluginMenu(id, "hnsm_tools.amxx", "Cmd_Aa100", "say /aa100");
+				case 5: HnsmOpenPluginMenu(id, "hnsm_tools.amxx", "Cmd_Aa255", "say /aa255");
+			}
+			return PLUGIN_HANDLED;
+		}
+		case HUB_RULES:
+		{
+			if (g_iHubBack[id] == HUB_MORE)
+				HubMore(id);
+			else
+				HubInfo(id);
+			return PLUGIN_HANDLED;
+		}
+	}
+	return PLUGIN_HANDLED;
+}

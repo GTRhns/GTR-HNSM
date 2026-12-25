@@ -1,0 +1,407 @@
+public plugin_natives()
+{
+	register_library("hnsm");
+	set_native_filter("HnsmNativeFilter");
+	register_native("hnsm_get_state",      "Native_GetState");
+	register_native("hnsm_in_training",    "Native_InTraining");
+	register_native("hnsm_get_dist",       "Native_GetDist");
+	register_native("hnsm_get_winscore",   "Native_GetWinScore");
+	register_native("hnsm_get_round",      "Native_GetRound");
+	register_native("hnsm_get_round_time", "Native_GetRoundTime");
+	register_native("hnsm_get_team",       "Native_GetTeam");
+	register_native("hnsm_set_team",       "Native_SetTeam");
+	register_native("hnsm_team_side",      "Native_TeamSide");
+	register_native("hnsm_team_count",     "Native_TeamCount");
+	register_native("hnsm_get_score",      "Native_GetScore");
+	register_native("hnsm_get_team_name",  "Native_GetTeamName");
+	register_native("hnsm_get_captain",    "Native_GetCaptain");
+	register_native("hnsm_set_captain",    "Native_SetCaptain");
+	register_native("hnsm_begin_setup",    "Native_Unsupported");
+	register_native("hnsm_start_duel",     "Native_Unsupported");
+	register_native("hnsm_teams_ready",    "Native_Unsupported");
+	register_native("hnsm_force_start",    "Native_Unsupported");
+	register_native("hnsm_stop",           "Native_Stop");
+	register_native("hnsm_pause",          "Native_Pause");
+	register_native("hnsm_swap_sides",     "Native_Unsupported");
+	register_native("hnsm_queue_swap",     "Native_Unsupported");
+	register_native("hnsm_surrender",      "Native_Unsupported");
+	register_native("hnsm_duel_result",    "Native_Unsupported");
+	register_native("hnsm_set_score",      "Native_SetScore");
+	register_native("hnsm_restart_round",  "Native_RestartRound");
+	register_native("hnsm_set_team_name",  "Native_SetTeamName");
+	register_native("hnsm_player_pause",   "Native_Unsupported");
+	register_native("hnsm_is_banned",      "Native_IsBanned");
+	register_native("hnsm_set_banned",     "Native_SetBanned");
+	register_native("hnsm_voice_blocked",  "Native_VoiceBlocked");
+}
+
+public HnsmNativeFilter(const szName[], iIndex, iTrap)
+{
+	#pragma unused iIndex
+	if (iTrap)
+		return PLUGIN_CONTINUE;
+	if (equal(szName, "hns_skin_open")
+		|| equal(szName, "hns_gc_sql_available")
+		|| equal(szName, "hns_gc_sql_get")
+		|| equal(szName, "hns_gc_sql_loaded")
+		|| equal(szName, "hns_gc_sql_credit")
+		|| equal(szName, "hns_gc_sql_debit")
+		|| equal(szName, "hns_gc_sql_reserve")
+		|| equal(szName, "hns_gc_sql_settle")
+		|| equal(szName, "hns_gc_sql_refund")
+		|| equal(szName, "hns_hudcolor_get")
+		|| equal(szName, "hns_hudcolor_set")
+		|| equal(szName, "hns_speccolor_get")
+		|| equal(szName, "hns_speccolor_set"))
+		return PLUGIN_HANDLED;
+	return PLUGIN_CONTINUE;
+}
+
+stock bool:HnsmCallPluginId(const plugin[], const func[], id)
+{
+	if (callfunc_begin(func, plugin) != 1)
+		return false;
+	callfunc_push_int(id);
+	callfunc_end();
+	return true;
+}
+
+stock bool:HnsmCallPluginIdArg(const plugin[], const func[], id, arg)
+{
+	if (callfunc_begin(func, plugin) != 1)
+		return false;
+	callfunc_push_int(id);
+	callfunc_push_int(arg);
+	callfunc_end();
+	return true;
+}
+
+stock HnsmOpenPluginMenu(id, const plugin[], const func[], const fallback[])
+{
+	if (!HnsmCallPluginId(plugin, func, id))
+		client_cmd(id, "%s", fallback);
+}
+
+public Native_Unsupported()
+{
+	return 0;
+}
+
+public Native_VoiceBlocked()
+{
+	new listener = get_param(1);
+	new sender = get_param(2);
+	return HnsmVoiceIsBlocked(listener, sender) ? 1 : 0;
+}
+
+public Native_GetState()
+{
+	if (!Match_stats)
+		return HS_IDLE;
+	if (g_bPaused)
+		return HS_PAUSED;
+	if (g_bPhaseLive)
+		return HS_LIVE;
+	return HS_WAIT;
+}
+
+public Native_InTraining()
+{
+	return Match_fun ? 1 : 0;
+}
+
+public Native_Pause()
+{
+	return SetMatchPause(bool:get_param(1));
+}
+
+public CmdPause(id)
+{
+	if (!hnsm_is_admin(id))
+	{
+		hnsm_say_prefix(id, prefix, "NAT_NO_PAUSE_PERM");
+		return PLUGIN_HANDLED;
+	}
+	if (!Match_stats || !g_bPhaseLive)
+	{
+		hnsm_say_prefix(id, prefix, "NAT_NOT_LIVE");
+		return PLUGIN_HANDLED;
+	}
+	SetMatchPause(!g_bPaused);
+	return PLUGIN_HANDLED;
+}
+
+SetMatchPause(bool:pause)
+{
+	if (pause)
+	{
+		if (!Match_stats || !g_bPhaseLive || g_bPaused)
+			return 0;
+		g_bPaused = true;
+		g_iPauseTimer = gTimer;
+		gTimer = 0;
+		ApplyPauseMove(true);
+		Match_fun = true;
+		set_cvar_num("hns_timer", 1);
+		set_cvar_num("hns_footsteps", 0);
+		FireState(HS_LIVE, HS_PAUSED);
+		SafeRestart(true);
+		hnsm_say_prefix(0, prefix, "NAT_PAUSED_TRAIN");
+		return 1;
+	}
+	if (!g_bPaused)
+		return 0;
+	g_bPaused = false;
+	gTimer = g_iPauseTimer;
+	g_iPauseTimer = 0;
+	Match_fun = false;
+	ApplyPauseMove(false);
+	set_cvar_num("hns_footsteps", 1);
+	set_cvar_num("hns_timer", g_Timer);
+	FireState(HS_PAUSED, HS_LIVE);
+	SafeRestart(true);
+	get_pcvar_string(Match_Team1_Name, team1_name, charsmax(team1_name));
+	get_pcvar_string(Match_Team2_Name, team2_name, charsmax(team2_name));
+	hnsm_say_prefix(0, prefix, "NAT_RESUMED", team1_name, gCountCTScore, gCountTScore, team2_name);
+	return 1;
+}
+
+ApplyPauseMove(bool:pause, bool:remember_alltalk = true)
+{
+	if (pause)
+	{
+		if (remember_alltalk)
+			g_iAlltalkBefore = get_cvar_num("sv_alltalk");
+		server_cmd("sv_alltalk 1");
+	}
+	else
+		server_cmd("sv_alltalk %d", g_iAlltalkBefore);
+
+	for (new i = 1; i <= gMaxPlayers; i++)
+	{
+		if (!is_user_alive(i))
+			continue;
+		set_pev(i, pev_flags, pev(i, pev_flags) & ~FL_FROZEN);
+		set_user_godmode(i, pause ? 1 : 0);
+		if (pause)
+		{
+			set_pev(i, pev_velocity, Float:{0.0, 0.0, 0.0});
+			rg_remove_all_items(i);
+			rg_give_item(i, "weapon_knife");
+			rg_reset_maxspeed(i);
+		}
+		else if (gTimer > 0 && get_user_team(i) == 2)
+			set_pev(i, pev_flags, pev(i, pev_flags) | FL_FROZEN);
+	}
+}
+
+ClearPauseHold()
+{
+	for (new i = 1; i <= gMaxPlayers; i++)
+	{
+		if (!is_user_connected(i))
+			continue;
+		set_user_godmode(i, 0);
+		if (is_user_alive(i))
+			set_pev(i, pev_flags, pev(i, pev_flags) & ~FL_FROZEN);
+	}
+}
+
+ReapplyPauseState()
+{
+	if (!g_bPaused)
+		return;
+	gTimer = 0;
+	Match_fun = true;
+	set_cvar_num("hns_timer", 1);
+	set_cvar_num("hns_footsteps", 0);
+	ApplyPauseMove(true, false);
+}
+
+public RG_PauseRestart_Post()
+{
+	if (!g_bPaused)
+		return HC_CONTINUE;
+	ReapplyPauseState();
+	remove_task(230);
+	set_task(0.2, "Task_ReapplyPauseState", 230);
+	return HC_CONTINUE;
+}
+
+public Task_ReapplyPauseState()
+{
+	ReapplyPauseState();
+}
+
+public RG_RoundEnd_Pre(const WinStatus:status, const ScenarioEventEndRound:event, const Float:tmDelay)
+{
+	#pragma unused status, event, tmDelay
+	if (!g_bPaused)
+		return HC_CONTINUE;
+	SetHookChainReturn(ATYPE_BOOL, false);
+	return HC_SUPERCEDE;
+}
+
+public Native_GetDist() { return HD_KNIFE; }
+
+public Native_GetWinScore()
+{
+	return g_WinCount;
+}
+
+public Native_GetRound()
+{
+	return g_bPhaseLive ? g_iMatchRound : 0;
+}
+
+public Native_GetRoundTime()
+{
+	return g_bPhaseLive ? g_iRoundElapsed : 0;
+}
+
+public Native_GetTeam()
+{
+	new id = get_param(1);
+	if (!Match_stats || id < 1 || id > MaxClients)
+		return HT_NONE;
+	return g_iRoster[id];
+}
+
+public Native_SetTeam()
+{
+	new id = get_param(1), team = get_param(2);
+	if (id < 1 || id > MaxClients)
+		return 0;
+	if (team != HT_NONE && team != HT_A && team != HT_B)
+		return 0;
+	if (team != HT_NONE && IsUserBanned(id))
+		return 0;
+	g_iRoster[id] = team;
+	return 1;
+}
+
+public Native_TeamSide()
+{
+	new team = get_param(1);
+	if (team != HT_A && team != HT_B)
+		return 0;
+	return g_iSideMap[team];
+}
+
+public Native_TeamCount()
+{
+	new team = get_param(1), n = 0;
+	for (new i = 1; i <= gMaxPlayers; i++)
+		if (is_user_connected(i) && g_iRoster[i] == team)
+			n++;
+	return n;
+}
+
+public Native_GetScore()
+{
+	new team = get_param(1);
+	if (team != HT_A && team != HT_B)
+		return 0;
+	if (g_iSideMap[team] == HSIDE_CT)
+		return gCountCTScore;
+	if (g_iSideMap[team] == HSIDE_T)
+		return gCountTScore;
+	return 0;
+}
+
+public Native_GetTeamName()
+{
+	new team = get_param(1), len = get_param(3), name[32];
+	if (team != HT_A && team != HT_B)
+		return 0;
+	if (g_iSideMap[team] == HSIDE_T)
+		get_pcvar_string(Match_Team2_Name, name, charsmax(name));
+	else
+		get_pcvar_string(Match_Team1_Name, name, charsmax(name));
+	set_string(2, name, len);
+	return 1;
+}
+
+public Native_GetCaptain() { return 0; }
+public Native_SetCaptain() { return 0; }
+
+public Native_Stop()
+{
+	return CancelMix(0, get_param(1) != 0);
+}
+
+public Native_SetScore()
+{
+	new team = get_param(1), score = get_param(2);
+	if (team != HT_A && team != HT_B)
+		return 0;
+	if (g_iSideMap[team] == HSIDE_CT)
+		gCountCTScore = score;
+	else if (g_iSideMap[team] == HSIDE_T)
+		gCountTScore = score;
+	return 1;
+}
+
+public Native_RestartRound()
+{
+	SafeRestart();
+	return 1;
+}
+
+SafeRestart(bool:force = false)
+{
+	if (g_bRestarting && !force)
+		return;
+	g_bRestarting = true;
+	server_cmd("sv_restart 1");
+	remove_task(229);
+	set_task(3.0, "ClearRestartFlag", 229);
+}
+
+public ClearRestartFlag()
+{
+	g_bRestarting = false;
+}
+
+public Native_SetTeamName()
+{
+	new team = get_param(1), name[32];
+	get_string(2, name, charsmax(name));
+	if (g_iSideMap[team] == HSIDE_T)
+		set_pcvar_string(Match_Team2_Name, name);
+	else
+		set_pcvar_string(Match_Team1_Name, name);
+	return 1;
+}
+
+public Native_IsBanned()
+{
+	return IsUserBanned(get_param(1));
+}
+
+public Native_SetBanned()
+{
+	new id = get_param(1);
+	new bool:banned = bool:get_param(2);
+	new minutes = get_param(3);
+	if (id < 1 || id > MaxClients || !is_user_connected(id))
+		return 0;
+	new auth[40];
+	get_user_authid(id, auth, charsmax(auth));
+	if (!auth[0])
+		get_user_name(id, auth, charsmax(auth));
+	new slot = BanFind(auth);
+	if (!banned)
+	{
+		if (slot >= 0)
+			g_szBanAuth[slot][0] = EOS;
+		return 1;
+	}
+	if (slot < 0)
+		slot = BanFind("");
+	if (slot < 0)
+		return 0;
+	copy(g_szBanAuth[slot], charsmax(g_szBanAuth[]), auth);
+	g_iBanExp[slot] = minutes > 0 ? get_systime() + minutes * 60 : 0;
+	return 1;
+}

@@ -1,0 +1,1726 @@
+/* ============================================================
+ *  局种参数设置: 娱乐局 / 赞助局 / 个人局 / 装逼局
+ *  统一状态存共享 MySQL: hnsm_signup_roster
+ *    rkey = kind_0 .. kind_3  payload = key=value;...
+ *    rkey = kindcur            payload = 0..3
+ * ============================================================ */
+
+#define SG_KIND_PAYLOAD_LEN  1024
+
+enum
+{
+	SGKF_POINTS_ON = 0,
+	SGKF_WIN,
+	SGKF_LOSE,
+	SGKF_CAP,
+	SGKF_BASE,
+	SGKF_MAXDIFF,
+	SGKF_BALANCE,
+	SGKF_OVERPOL,
+	SGKF_REWARD,
+	SGKF_SYSGC,
+	SGKF_LEECH,
+	SGKF_REVERSE,
+	SGKF_NADE_MODE,
+	SGKF_HP_CT,
+	SGKF_HP_T,
+	SGKF_ARMOR_CT,
+	SGKF_ARMOR_T,
+	SGKF_RULE,
+	SGKF_PAYMODE,
+	SGKF_GC,
+	SGKF_SPLIT,
+	SGKF_BOSSSPEC,
+	SGKF_SPONSIGN,
+	SGKF_FALLBACK,
+	SGKF_SIZE,
+	SGKF_WIN_COUNT,
+	SGKF_ROUNDTIME,
+	SGKF_FREEZE,
+	SGKF_HANDICAP,
+	SGKF_NADE_HE,
+	SGKF_NADE_FLASH,
+	SGKF_NADE_SMOKE,
+	SGKF_DEMO,
+	SGKF_AUTOSETTLE,
+	SGKF_BROADCAST,
+	SGKF_DFMIN,
+	SGKF_SPAWN,
+	SGKF_REFUND,
+	SGKF_BOSSBONUS,
+	SGKF_ALLOWCRACK,
+	SGKF_AFK,
+	SGKF_SKIP,
+	SGKF_COUNT
+}
+
+enum
+{
+	KA_FIELD = 0,
+	KA_BOSS,
+	KA_MAP,
+	KA_HP,
+	KA_WL,
+	KA_NADE
+}
+
+enum
+{
+	KI_REWARD = 0,
+	KI_SYSGC,
+	KI_POINTS_ON,
+	KI_LEECH,
+	KI_REVERSE,
+	KI_NADE_SET,
+	KI_HP,
+	KI_ROUNDTIME,
+	KI_FREEZE,
+	KI_WIN_COUNT,
+	KI_RULE,
+	KI_DEMO,
+	KI_ALLOWCRACK,
+	KI_AFK,
+	KI_WL,
+	KI_CAP,
+	KI_BASE,
+	KI_MAXDIFF,
+	KI_BALANCE,
+	KI_OVERPOL,
+	KI_DFMIN,
+	KI_AUTOSETTLE,
+	KI_BROADCAST,
+	KI_SIZE,
+	KI_MAP,
+	KI_SKIP,
+	KI_PAYMODE,
+	KI_BOSS,
+	KI_GC,
+	KI_SPLIT,
+	KI_BOSSSPEC,
+	KI_SPONSIGN,
+	KI_FALLBACK,
+	KI_SPAWN,
+	KI_NADE_COUNTS,
+	KI_HANDICAP,
+	KI_REFUND,
+	KI_BOSSBONUS,
+	KI_COUNT
+}
+
+new const g_iSgKindPageCount[SG_KIND_COUNT] = { 2, 3, 2, 1 };
+
+new const g_iSgKindPageItems[SG_KIND_COUNT][3][7] = {
+	{
+		{ KI_REWARD, KI_SYSGC, KI_POINTS_ON, KI_LEECH, KI_REVERSE, KI_NADE_SET, KI_HP },
+		{ KI_ROUNDTIME, KI_FREEZE, KI_WIN_COUNT, KI_RULE, KI_DEMO, KI_ALLOWCRACK, KI_AFK },
+		{ -1, -1, -1, -1, -1, -1, -1 }
+	},
+	{
+		{ KI_PAYMODE, KI_BOSS, KI_GC, KI_SPLIT, KI_BOSSSPEC, KI_SPONSIGN, KI_FALLBACK },
+		{ KI_SIZE, KI_MAP, KI_SPAWN, KI_RULE, KI_WIN_COUNT, KI_ROUNDTIME, KI_FREEZE },
+		{ KI_HANDICAP, KI_NADE_COUNTS, KI_HP, KI_DEMO, KI_ALLOWCRACK, KI_REFUND, KI_BOSSBONUS }
+	},
+	{
+		{ KI_POINTS_ON, KI_WL, KI_CAP, KI_BASE, KI_MAXDIFF, KI_BALANCE, KI_OVERPOL },
+		{ KI_DFMIN, KI_AUTOSETTLE, KI_BROADCAST, KI_RULE, KI_SIZE, KI_MAP, KI_SKIP },
+		{ -1, -1, -1, -1, -1, -1, -1 }
+	},
+	{
+		{ KI_POINTS_ON, KI_WL, KI_AUTOSETTLE, KI_BROADCAST, KI_RULE, KI_SIZE, KI_DEMO },
+		{ -1, -1, -1, -1, -1, -1, -1 },
+		{ -1, -1, -1, -1, -1, -1, -1 }
+	}
+};
+
+new const g_szSgKindItemKey[KI_COUNT][] = {
+	"KIND_ITEM_REWARD", "KIND_ITEM_SYSGC", "KIND_ITEM_POINTS_ON", "KIND_ITEM_LEECH", "KIND_ITEM_REVERSE", "KIND_ITEM_NADE_SET", "KIND_ITEM_HP",
+	"KIND_ITEM_ROUNDTIME", "KIND_ITEM_FREEZE", "KIND_ITEM_WIN_COUNT", "KIND_ITEM_RULE", "KIND_ITEM_DEMO", "KIND_ITEM_ALLOWCRACK", "KIND_ITEM_AFK",
+	"KIND_ITEM_WL", "KIND_ITEM_CAP", "KIND_ITEM_BASE", "KIND_ITEM_MAXDIFF", "KIND_ITEM_BALANCE", "KIND_ITEM_OVERPOL",
+	"KIND_ITEM_DFMIN", "KIND_ITEM_AUTOSETTLE", "KIND_ITEM_BROADCAST", "KIND_ITEM_SIZE", "KIND_ITEM_MAP", "KIND_ITEM_SKIP",
+	"KIND_ITEM_PAYMODE", "KIND_ITEM_BOSS", "KIND_ITEM_GC", "KIND_ITEM_SPLIT", "KIND_ITEM_BOSSSPEC", "KIND_ITEM_SPONSIGN", "KIND_ITEM_FALLBACK",
+	"KIND_ITEM_SPAWN", "KIND_ITEM_NADE_COUNTS", "KIND_ITEM_HANDICAP", "KIND_ITEM_REFUND", "KIND_ITEM_BOSSBONUS"
+};
+
+new const g_iSgKindItemAction[KI_COUNT] = {
+	KA_FIELD, KA_FIELD, KA_FIELD, KA_FIELD, KA_FIELD, KA_NADE, KA_HP,
+	KA_FIELD, KA_FIELD, KA_FIELD, KA_FIELD, KA_FIELD, KA_FIELD, KA_FIELD,
+	KA_WL, KA_FIELD, KA_FIELD, KA_FIELD, KA_FIELD, KA_FIELD,
+	KA_FIELD, KA_FIELD, KA_FIELD, KA_FIELD, KA_MAP, KA_FIELD,
+	KA_FIELD, KA_BOSS, KA_FIELD, KA_FIELD, KA_FIELD, KA_FIELD, KA_FIELD,
+	KA_FIELD, KA_NADE, KA_FIELD, KA_FIELD, KA_FIELD
+};
+
+new const g_iSgKindItemField[KI_COUNT] = {
+	SGKF_REWARD, SGKF_SYSGC, SGKF_POINTS_ON, SGKF_LEECH, SGKF_REVERSE, -1, -1,
+	SGKF_ROUNDTIME, SGKF_FREEZE, SGKF_WIN_COUNT, SGKF_RULE, SGKF_DEMO, SGKF_ALLOWCRACK, SGKF_AFK,
+	-1, SGKF_CAP, SGKF_BASE, SGKF_MAXDIFF, SGKF_BALANCE, SGKF_OVERPOL,
+	SGKF_DFMIN, SGKF_AUTOSETTLE, SGKF_BROADCAST, SGKF_SIZE, -1, SGKF_SKIP,
+	SGKF_PAYMODE, -1, SGKF_GC, SGKF_SPLIT, SGKF_BOSSSPEC, SGKF_SPONSIGN, SGKF_FALLBACK,
+	SGKF_SPAWN, -1, SGKF_HANDICAP, SGKF_REFUND, SGKF_BOSSBONUS
+};
+
+new const g_iSgKindGcTiers[7] = { 5, 10, 20, 50, 100, 500, 2000 };
+new const g_iSgKindSysGcTiers[5] = { 0, 10, 50, 100, 500 };
+new const g_iSgKindCapTiers[4] = { 1000, 2000, 3000, 5000 };
+new const g_iSgKindBaseTiers[5] = { 0, 500, 1000, 1500, 2000 };
+new const g_iSgKindMaxDiffTiers[4] = { 100, 200, 300, 500 };
+new const g_iSgKindWinCountTiers[6] = { 5, 7, 9, 11, 13, 15 };
+
+new g_iSgKindCfg[SG_KIND_COUNT][SGKF_COUNT];
+new g_szSgKindBoss[SG_KIND_COUNT][SG_ID_LEN];
+new g_szSgKindMap[SG_KIND_COUNT][32];
+new g_iSgKindView[33];
+new g_iSgKindPage[33];
+new g_iSgKindBack[33];
+new g_iSgKindSyncAt;
+
+SgKindClampInt(value, min, max)
+{
+	if (value < min)
+		return min;
+	if (value > max)
+		return max;
+	return value;
+}
+
+SgKindClean(const src[], out[], len)
+{
+	SgSafe(src, out, len);
+	replace_all(out, len, "=", " ");
+}
+
+SgKindDefaultsOne(kind)
+{
+	g_iSgKindCfg[kind][SGKF_POINTS_ON] = 1;
+	g_iSgKindCfg[kind][SGKF_WIN] = 50;
+	g_iSgKindCfg[kind][SGKF_LOSE] = 50;
+	g_iSgKindCfg[kind][SGKF_CAP] = 2000;
+	g_iSgKindCfg[kind][SGKF_BASE] = 0;
+	g_iSgKindCfg[kind][SGKF_MAXDIFF] = 300;
+	g_iSgKindCfg[kind][SGKF_BALANCE] = 2;
+	g_iSgKindCfg[kind][SGKF_OVERPOL] = 0;
+
+	g_iSgKindCfg[kind][SGKF_REWARD] = 0;
+	g_iSgKindCfg[kind][SGKF_SYSGC] = 0;
+	g_iSgKindCfg[kind][SGKF_LEECH] = 0;
+	g_iSgKindCfg[kind][SGKF_REVERSE] = 0;
+	g_iSgKindCfg[kind][SGKF_NADE_MODE] = 0;
+	g_iSgKindCfg[kind][SGKF_HP_CT] = 100;
+	g_iSgKindCfg[kind][SGKF_HP_T] = 100;
+	g_iSgKindCfg[kind][SGKF_ARMOR_CT] = 100;
+	g_iSgKindCfg[kind][SGKF_ARMOR_T] = 100;
+	g_iSgKindCfg[kind][SGKF_RULE] = 0;
+
+	g_iSgKindCfg[kind][SGKF_PAYMODE] = 0;
+	g_iSgKindCfg[kind][SGKF_GC] = 100;
+	g_iSgKindCfg[kind][SGKF_SPLIT] = 0;
+	g_iSgKindCfg[kind][SGKF_BOSSSPEC] = 1;
+	g_iSgKindCfg[kind][SGKF_SPONSIGN] = 1;
+	g_iSgKindCfg[kind][SGKF_FALLBACK] = 1;
+	g_iSgKindCfg[kind][SGKF_SIZE] = 5;
+	g_iSgKindCfg[kind][SGKF_WIN_COUNT] = 7;
+	g_iSgKindCfg[kind][SGKF_ROUNDTIME] = 500;
+	g_iSgKindCfg[kind][SGKF_FREEZE] = 30;
+	g_iSgKindCfg[kind][SGKF_HANDICAP] = 0;
+	g_iSgKindCfg[kind][SGKF_NADE_HE] = 0;
+	g_iSgKindCfg[kind][SGKF_NADE_FLASH] = 2;
+	g_iSgKindCfg[kind][SGKF_NADE_SMOKE] = 1;
+	g_iSgKindCfg[kind][SGKF_DEMO] = 0;
+	g_iSgKindCfg[kind][SGKF_AUTOSETTLE] = 1;
+	g_iSgKindCfg[kind][SGKF_BROADCAST] = 1;
+	g_iSgKindCfg[kind][SGKF_DFMIN] = 0;
+	g_iSgKindCfg[kind][SGKF_SPAWN] = 0;
+	g_iSgKindCfg[kind][SGKF_REFUND] = 0;
+	g_iSgKindCfg[kind][SGKF_BOSSBONUS] = 0;
+	g_iSgKindCfg[kind][SGKF_ALLOWCRACK] = 0;
+	g_iSgKindCfg[kind][SGKF_AFK] = 0;
+	g_iSgKindCfg[kind][SGKF_SKIP] = 0;
+
+	g_szSgKindBoss[kind][0] = 0;
+	g_szSgKindMap[kind][0] = 0;
+
+	// 娱乐局默认不计 DF 分
+	if (kind == 0)
+		g_iSgKindCfg[kind][SGKF_POINTS_ON] = 0;
+}
+
+SgKindDefaultsAll()
+{
+	for (new kind = 0; kind < SG_KIND_COUNT; kind++)
+		SgKindDefaultsOne(kind);
+}
+
+SgKindDisconnect(id)
+{
+	g_iSgKindView[id] = 0;
+	g_iSgKindPage[id] = 0;
+	g_iSgKindBack[id] = SG_KIND_BACK_MENU;
+}
+
+SgKindStorageName(id, out[], len)
+{
+	if (g_hSgSql != Empty_Handle)
+		HnsmText(id, "KIND_STORE_SHARED", out, len);
+	else
+		HnsmText(id, "KIND_STORE_NONE", out, len);
+}
+
+SgKindNextTier(const tiers[], size, cur)
+{
+	for (new i = 0; i < size; i++)
+	{
+		if (tiers[i] == cur)
+			return (i + 1 < size) ? tiers[i + 1] : tiers[0];
+	}
+	for (new i = 0; i < size; i++)
+	{
+		if (tiers[i] > cur)
+			return tiers[i];
+	}
+	return tiers[0];
+}
+
+SgKindSlotIsBoss(slot, const boss[])
+{
+	if (!boss[0])
+		return 0;
+	new ident[SG_ID_LEN], clean[SG_ID_LEN];
+	SgIdentity(slot, ident, charsmax(ident));
+	SgKindClean(ident, clean, charsmax(clean));
+	return equal(clean, boss) ? 1 : 0;
+}
+
+SgKindBossSlot(kind)
+{
+	if (!g_szSgKindBoss[kind][0])
+		return 0;
+	for (new i = 1; i <= gMaxPlayers; i++)
+	{
+		if (!is_user_connected(i) || is_user_bot(i) || is_user_hltv(i))
+			continue;
+		if (SgKindSlotIsBoss(i, g_szSgKindBoss[kind]))
+			return i;
+	}
+	return 0;
+}
+
+SgKindBossDisplay(id, kind, out[], len)
+{
+	new slot = SgKindBossSlot(kind);
+	if (slot > 0)
+	{
+		get_user_name(slot, out, len);
+		return;
+	}
+	if (!g_szSgKindBoss[kind][0])
+	{
+		HnsmText(id, "KIND_BOSS_NONE", out, len);
+		return;
+	}
+	formatex(out, len, "%L", id, "KIND_BOSS_OFFLINE", g_szSgKindBoss[kind]);
+}
+
+SgKindGetMap(kind, out[], len)
+{
+	if (kind < 0 || kind >= SG_KIND_COUNT)
+		kind = 0;
+	copy(out, len, g_szSgKindMap[kind]);
+}
+
+SgKindSummary(id, kind, out[], len)
+{
+	switch (kind)
+	{
+		case 1:
+		{
+			new boss[SG_ID_LEN];
+			SgKindBossDisplay(id, kind, boss, charsmax(boss));
+			if (g_iSgKindCfg[kind][SGKF_PAYMODE])
+				formatex(out, len, "%L", id, "KIND_SUM_SPONSOR_BOSS", boss, g_iSgKindCfg[kind][SGKF_GC]);
+			else
+				formatex(out, len, "%L", id, "KIND_SUM_SPONSOR_SYS", g_iSgKindCfg[kind][SGKF_GC]);
+		}
+		case 2: HnsmText(id, "HUB_KIND_PERSONAL", out, len);
+		case 3: HnsmText(id, "HUB_KIND_FLEX", out, len);
+		default: HnsmText(id, "HUB_KIND_CASUAL", out, len);
+	}
+}
+
+SgKindRounds(kind)
+{
+	if (kind < 0 || kind >= SG_KIND_COUNT)
+		kind = 0;
+	return g_iSgKindCfg[kind][SGKF_WIN_COUNT];
+}
+
+SgKindPointsOn(kind)
+{
+	if (kind < 0 || kind >= SG_KIND_COUNT)
+		kind = 0;
+	return g_iSgKindCfg[kind][SGKF_POINTS_ON] != 0;
+}
+
+SgKindFmtField(id, kind, field, out[], len)
+{
+	new v = g_iSgKindCfg[kind][field];
+	switch (field)
+	{
+		case SGKF_POINTS_ON, SGKF_LEECH, SGKF_REVERSE, SGKF_DEMO, SGKF_AUTOSETTLE, SGKF_BROADCAST,
+			SGKF_HANDICAP, SGKF_REFUND, SGKF_BOSSBONUS, SGKF_AFK, SGKF_SKIP:
+			HnsmText(id, v ? "TM_ON" : "TM_OFF", out, len);
+		case SGKF_BOSSSPEC:
+			HnsmText(id, v ? "KIND_YES" : "KIND_NO", out, len);
+		case SGKF_SPONSIGN:
+			HnsmText(id, v ? "TM_ON" : "TM_OFF", out, len);
+		case SGKF_FALLBACK:
+			HnsmText(id, v ? "KIND_SYS_PAY" : "TM_OFF", out, len);
+		case SGKF_OVERPOL:
+			HnsmText(id, v ? "KIND_START_NOW" : "KIND_NO_AUTOSTART", out, len);
+		case SGKF_REWARD:
+			HnsmText(id, v ? "KIND_SYS_PAY" : "KIND_NONE", out, len);
+		case SGKF_SYSGC:
+			formatex(out, len, "%d GBIC", v);
+		case SGKF_NADE_MODE:
+			HnsmText(id, v ? "KIND_CUSTOM" : "KIND_DEFAULT", out, len);
+		case SGKF_RULE:
+			HnsmText(id, v ? "KIND_FAST" : "KIND_STANDARD", out, len);
+		case SGKF_PAYMODE:
+			HnsmText(id, v ? "KIND_BOSS_PAYS" : "KIND_SYS_PAY", out, len);
+		case SGKF_SPLIT:
+			HnsmText(id, v ? "KIND_SPLIT_EVEN" : "KIND_SPLIT_3_1", out, len);
+		case SGKF_ALLOWCRACK:
+			HnsmText(id, v ? "KIND_ALLOW" : "KIND_RESTRICT", out, len);
+		case SGKF_BALANCE:
+		{
+			switch (v)
+			{
+				case 0: HnsmText(id, "TM_OFF", out, len);
+				case 1: HnsmText(id, "KIND_BAL_LOOSE", out, len);
+				default: HnsmText(id, "KIND_BAL_STRICT", out, len);
+			}
+		}
+		case SGKF_WIN:
+			formatex(out, len, "+%.2f", float(v) / 100.0);
+		case SGKF_LOSE:
+			formatex(out, len, "-%.2f", float(v) / 100.0);
+		case SGKF_CAP:
+			formatex(out, len, "±%.2f", float(v) / 100.0);
+		case SGKF_BASE, SGKF_MAXDIFF:
+			formatex(out, len, "%.2f", float(v) / 100.0);
+		case SGKF_GC:
+			formatex(out, len, "%dG", v);
+		case SGKF_SIZE:
+			formatex(out, len, "%dv%d", v, v);
+		case SGKF_WIN_COUNT:
+			formatex(out, len, "%L", id, "KIND_FMT_ROUNDS", v);
+		case SGKF_ROUNDTIME:
+			formatex(out, len, "%.1f", float(v) / 100.0);
+		case SGKF_FREEZE:
+			formatex(out, len, "%L", id, "KIND_FMT_SECS", v);
+		case SGKF_DFMIN:
+			formatex(out, len, "≥%d", v);
+		case SGKF_SPAWN:
+			HnsmText(id, v ? "KIND_CUSTOM" : "KIND_DEFAULT", out, len);
+		default:
+			formatex(out, len, "%d", v);
+	}
+}
+
+SgKindItemValue(id, kind, item, out[], len)
+{
+	switch (item)
+	{
+		case KI_HP:
+		{
+			formatex(out, len, "%L", id, "KIND_FMT_HP",
+				g_iSgKindCfg[kind][SGKF_HP_CT], g_iSgKindCfg[kind][SGKF_ARMOR_CT],
+				g_iSgKindCfg[kind][SGKF_HP_T], g_iSgKindCfg[kind][SGKF_ARMOR_T]);
+		}
+		case KI_NADE_SET:
+		{
+			if (g_iSgKindCfg[kind][SGKF_NADE_MODE])
+				formatex(out, len, "%L", id, "KIND_FMT_NADES_CUSTOM",
+					g_iSgKindCfg[kind][SGKF_NADE_HE], g_iSgKindCfg[kind][SGKF_NADE_FLASH],
+					g_iSgKindCfg[kind][SGKF_NADE_SMOKE]);
+			else
+				HnsmText(id, "KIND_DEFAULT", out, len);
+		}
+		case KI_NADE_COUNTS:
+		{
+			formatex(out, len, "%L", id, "KIND_FMT_NADES",
+				g_iSgKindCfg[kind][SGKF_NADE_HE], g_iSgKindCfg[kind][SGKF_NADE_FLASH],
+				g_iSgKindCfg[kind][SGKF_NADE_SMOKE]);
+		}
+		case KI_WL:
+			formatex(out, len, "+%.2f/-%.2f",
+				float(g_iSgKindCfg[kind][SGKF_WIN]) / 100.0,
+				float(g_iSgKindCfg[kind][SGKF_LOSE]) / 100.0);
+		case KI_BOSS:
+			SgKindBossDisplay(id, kind, out, len);
+		case KI_MAP:
+		{
+			if (g_szSgKindMap[kind][0])
+				copy(out, len, g_szSgKindMap[kind]);
+			else
+				HnsmText(id, "KIND_MAP_RANDOM", out, len);
+		}
+		default:
+			SgKindFmtField(id, kind, g_iSgKindItemField[item], out, len);
+	}
+}
+
+SgKindCycleField(kind, field)
+{
+	new cur = g_iSgKindCfg[kind][field];
+	switch (field)
+	{
+		case SGKF_POINTS_ON, SGKF_LEECH, SGKF_REVERSE, SGKF_OVERPOL, SGKF_REWARD,
+			SGKF_NADE_MODE, SGKF_RULE, SGKF_BOSSSPEC, SGKF_SPONSIGN, SGKF_FALLBACK,
+			SGKF_HANDICAP, SGKF_DEMO, SGKF_AUTOSETTLE, SGKF_BROADCAST, SGKF_SPAWN,
+			SGKF_REFUND, SGKF_BOSSBONUS, SGKF_ALLOWCRACK, SGKF_AFK, SGKF_SKIP, SGKF_SPLIT,
+			SGKF_NADE_HE, SGKF_NADE_SMOKE:
+		{
+			g_iSgKindCfg[kind][field] = cur ? 0 : 1;
+		}
+		case SGKF_PAYMODE:
+		{
+			if (cur == 0)
+			{
+				if (!g_szSgKindBoss[kind][0])
+					return -1;
+				if (SgKindBossSlot(kind) <= 0)
+					return -2;
+				if (g_iSgKindCfg[kind][SGKF_GC] < 5 || g_iSgKindCfg[kind][SGKF_GC] > 2000)
+					return -3;
+				g_iSgKindCfg[kind][SGKF_PAYMODE] = 1;
+			}
+			else
+				g_iSgKindCfg[kind][SGKF_PAYMODE] = 0;
+		}
+		case SGKF_BALANCE:
+		{
+			cur++;
+			if (cur > 2)
+				cur = 0;
+			g_iSgKindCfg[kind][field] = cur;
+		}
+		case SGKF_NADE_FLASH:
+		{
+			cur++;
+			if (cur > 2)
+				cur = 0;
+			g_iSgKindCfg[kind][field] = cur;
+		}
+		case SGKF_WIN, SGKF_LOSE:
+		{
+			cur += 10;
+			if (cur > 200)
+				cur = 10;
+			g_iSgKindCfg[kind][field] = cur;
+		}
+		case SGKF_HP_CT, SGKF_HP_T:
+		{
+			cur += 10;
+			if (cur > 200)
+				cur = 100;
+			g_iSgKindCfg[kind][field] = cur;
+		}
+		case SGKF_ARMOR_CT, SGKF_ARMOR_T:
+		{
+			cur += 10;
+			if (cur > 100)
+				cur = 0;
+			g_iSgKindCfg[kind][field] = cur;
+		}
+		case SGKF_FREEZE:
+		{
+			cur += 5;
+			if (cur > 30)
+				cur = 0;
+			g_iSgKindCfg[kind][field] = cur;
+		}
+		case SGKF_ROUNDTIME:
+		{
+			cur += 50;
+			if (cur > 500)
+				cur = 100;
+			g_iSgKindCfg[kind][field] = cur;
+		}
+		case SGKF_SIZE:
+		{
+			cur++;
+			if (cur > 8)
+				cur = 5;
+			g_iSgKindCfg[kind][field] = cur;
+			if (g_eSgState != SG_LOCKED && !Match_stats && g_iSgCount <= 2 * cur)
+				set_cvar_num("hnsm_signup_size", cur);
+		}
+		case SGKF_DFMIN:
+		{
+			cur += 5;
+			if (cur > 50)
+				cur = 0;
+			g_iSgKindCfg[kind][field] = cur;
+		}
+		case SGKF_GC:
+		{
+			cur = SgKindNextTier(g_iSgKindGcTiers, sizeof g_iSgKindGcTiers, cur);
+			if (cur < 5 || cur > 2000)
+				return -3;
+			g_iSgKindCfg[kind][field] = cur;
+		}
+		case SGKF_SYSGC:
+			g_iSgKindCfg[kind][field] = SgKindNextTier(g_iSgKindSysGcTiers, sizeof g_iSgKindSysGcTiers, cur);
+		case SGKF_CAP:
+			g_iSgKindCfg[kind][field] = SgKindNextTier(g_iSgKindCapTiers, sizeof g_iSgKindCapTiers, cur);
+		case SGKF_BASE:
+			g_iSgKindCfg[kind][field] = SgKindNextTier(g_iSgKindBaseTiers, sizeof g_iSgKindBaseTiers, cur);
+		case SGKF_MAXDIFF:
+			g_iSgKindCfg[kind][field] = SgKindNextTier(g_iSgKindMaxDiffTiers, sizeof g_iSgKindMaxDiffTiers, cur);
+		case SGKF_WIN_COUNT:
+			g_iSgKindCfg[kind][field] = SgKindNextTier(g_iSgKindWinCountTiers, sizeof g_iSgKindWinCountTiers, cur);
+		default:
+			return 0;
+	}
+	return 1;
+}
+
+SgKindParsePayload(kind, const payload[])
+{
+	new cur[SG_KIND_PAYLOAD_LEN], part[160], rest[SG_KIND_PAYLOAD_LEN], key[32], val[80];
+	copy(cur, charsmax(cur), payload);
+
+	while (cur[0])
+	{
+		strtok(cur, part, charsmax(part), rest, charsmax(rest), ';');
+		copy(cur, charsmax(cur), rest);
+		if (!part[0])
+			continue;
+
+		strtok(part, key, charsmax(key), val, charsmax(val), '=');
+		if (!key[0] || !val[0])
+			continue;
+
+		if (equal(key, "sg_points_on"))
+			g_iSgKindCfg[kind][SGKF_POINTS_ON] = str_to_num(val) ? 1 : 0;
+		else if (equal(key, "sg_win"))
+			g_iSgKindCfg[kind][SGKF_WIN] = SgKindClampInt(str_to_num(val), 10, 200);
+		else if (equal(key, "sg_lose"))
+			g_iSgKindCfg[kind][SGKF_LOSE] = SgKindClampInt(str_to_num(val), 10, 200);
+		else if (equal(key, "sg_cap"))
+			g_iSgKindCfg[kind][SGKF_CAP] = SgKindClampInt(str_to_num(val), 500, 5000);
+		else if (equal(key, "sg_base"))
+			g_iSgKindCfg[kind][SGKF_BASE] = SgKindClampInt(str_to_num(val), 0, 5000);
+		else if (equal(key, "sg_maxdiff"))
+			g_iSgKindCfg[kind][SGKF_MAXDIFF] = SgKindClampInt(str_to_num(val), 50, 1000);
+		else if (equal(key, "sg_balance"))
+			g_iSgKindCfg[kind][SGKF_BALANCE] = SgKindClampInt(str_to_num(val), 0, 2);
+		else if (equal(key, "sg_overpol"))
+			g_iSgKindCfg[kind][SGKF_OVERPOL] = str_to_num(val) ? 1 : 0;
+		else if (equal(key, "sg_reward"))
+			g_iSgKindCfg[kind][SGKF_REWARD] = str_to_num(val) ? 1 : 0;
+		else if (equal(key, "sg_sysgc"))
+			g_iSgKindCfg[kind][SGKF_SYSGC] = SgKindClampInt(str_to_num(val), 0, 100000);
+		else if (equal(key, "sg_leech"))
+			g_iSgKindCfg[kind][SGKF_LEECH] = str_to_num(val) ? 1 : 0;
+		else if (equal(key, "sg_reverse"))
+			g_iSgKindCfg[kind][SGKF_REVERSE] = str_to_num(val) ? 1 : 0;
+		else if (equal(key, "sg_nade_mode"))
+			g_iSgKindCfg[kind][SGKF_NADE_MODE] = str_to_num(val) ? 1 : 0;
+		else if (equal(key, "sg_rule"))
+			g_iSgKindCfg[kind][SGKF_RULE] = SgKindClampInt(str_to_num(val), 0, 1);
+		else if (equal(key, "sg_paymode"))
+			g_iSgKindCfg[kind][SGKF_PAYMODE] = str_to_num(val) ? 1 : 0;
+		else if (equal(key, "sg_boss"))
+			SgKindClean(val, g_szSgKindBoss[kind], SG_ID_LEN);
+		else if (equal(key, "sg_gc"))
+			g_iSgKindCfg[kind][SGKF_GC] = SgKindClampInt(str_to_num(val), 5, 2000);
+		else if (equal(key, "sg_split"))
+			g_iSgKindCfg[kind][SGKF_SPLIT] = str_to_num(val) ? 1 : 0;
+		else if (equal(key, "sg_bossspec"))
+			g_iSgKindCfg[kind][SGKF_BOSSSPEC] = str_to_num(val) ? 1 : 0;
+		else if (equal(key, "sg_sponsign"))
+			g_iSgKindCfg[kind][SGKF_SPONSIGN] = str_to_num(val) ? 1 : 0;
+		else if (equal(key, "sg_fallback"))
+			g_iSgKindCfg[kind][SGKF_FALLBACK] = str_to_num(val) ? 1 : 0;
+		else if (equal(key, "sg_size"))
+			g_iSgKindCfg[kind][SGKF_SIZE] = SgKindClampInt(str_to_num(val), 5, 8);
+		else if (equal(key, "sg_map"))
+			SgKindClean(val, g_szSgKindMap[kind], 32);
+		else if (equal(key, "sg_spawn"))
+			g_iSgKindCfg[kind][SGKF_SPAWN] = str_to_num(val) ? 1 : 0;
+		else if (equal(key, "sg_win_count"))
+			g_iSgKindCfg[kind][SGKF_WIN_COUNT] = SgKindClampInt(str_to_num(val), 1, 15);
+		else if (equal(key, "sg_roundtime"))
+			g_iSgKindCfg[kind][SGKF_ROUNDTIME] = SgKindClampInt(str_to_num(val), 100, 500);
+		else if (equal(key, "sg_freeze"))
+			g_iSgKindCfg[kind][SGKF_FREEZE] = SgKindClampInt(str_to_num(val), 0, 30);
+		else if (equal(key, "sg_handicap"))
+			g_iSgKindCfg[kind][SGKF_HANDICAP] = str_to_num(val) ? 1 : 0;
+		else if (equal(key, "sg_demo"))
+			g_iSgKindCfg[kind][SGKF_DEMO] = str_to_num(val) ? 1 : 0;
+		else if (equal(key, "sg_autosettle"))
+			g_iSgKindCfg[kind][SGKF_AUTOSETTLE] = str_to_num(val) ? 1 : 0;
+		else if (equal(key, "sg_broadcast"))
+			g_iSgKindCfg[kind][SGKF_BROADCAST] = str_to_num(val) ? 1 : 0;
+		else if (equal(key, "sg_dfmin"))
+			g_iSgKindCfg[kind][SGKF_DFMIN] = SgKindClampInt(str_to_num(val), 0, 100);
+		else if (equal(key, "sg_refund"))
+			g_iSgKindCfg[kind][SGKF_REFUND] = str_to_num(val) ? 1 : 0;
+		else if (equal(key, "sg_bossbonus"))
+			g_iSgKindCfg[kind][SGKF_BOSSBONUS] = str_to_num(val) ? 1 : 0;
+		else if (equal(key, "sg_allowcrack"))
+			g_iSgKindCfg[kind][SGKF_ALLOWCRACK] = str_to_num(val) ? 1 : 0;
+		else if (equal(key, "sg_afk"))
+			g_iSgKindCfg[kind][SGKF_AFK] = str_to_num(val) ? 1 : 0;
+		else if (equal(key, "sg_skip"))
+			g_iSgKindCfg[kind][SGKF_SKIP] = str_to_num(val) ? 1 : 0;
+		else if (equal(key, "sg_hp"))
+		{
+			new a[16], b[16];
+			strtok(val, a, charsmax(a), b, charsmax(b), '/');
+			if (a[0])
+			{
+				g_iSgKindCfg[kind][SGKF_HP_CT] = SgKindClampInt(str_to_num(a), 100, 200);
+				g_iSgKindCfg[kind][SGKF_HP_T] = b[0] ? SgKindClampInt(str_to_num(b), 100, 200) : g_iSgKindCfg[kind][SGKF_HP_CT];
+			}
+		}
+		else if (equal(key, "sg_armor"))
+		{
+			new a[16], b[16];
+			strtok(val, a, charsmax(a), b, charsmax(b), '/');
+			if (a[0])
+			{
+				g_iSgKindCfg[kind][SGKF_ARMOR_CT] = SgKindClampInt(str_to_num(a), 0, 100);
+				g_iSgKindCfg[kind][SGKF_ARMOR_T] = b[0] ? SgKindClampInt(str_to_num(b), 0, 100) : g_iSgKindCfg[kind][SGKF_ARMOR_CT];
+			}
+		}
+		else if (equal(key, "sg_nades"))
+		{
+			new a[16], b[16], c[16], r[16];
+			strtok(val, a, charsmax(a), r, charsmax(r), '/');
+			strtok(r, b, charsmax(b), c, charsmax(c), '/');
+			if (a[0])
+				g_iSgKindCfg[kind][SGKF_NADE_HE] = SgKindClampInt(str_to_num(a), 0, 2);
+			if (b[0])
+				g_iSgKindCfg[kind][SGKF_NADE_FLASH] = SgKindClampInt(str_to_num(b), 0, 2);
+			if (c[0])
+				g_iSgKindCfg[kind][SGKF_NADE_SMOKE] = SgKindClampInt(str_to_num(c), 0, 1);
+		}
+	}
+}
+
+SgKindSerialize(kind, payload[], plen)
+{
+	new boss[SG_ID_LEN], map[32], n = 0;
+	SgKindClean(g_szSgKindBoss[kind], boss, charsmax(boss));
+	SgKindClean(g_szSgKindMap[kind], map, charsmax(map));
+
+	n += formatex(payload[n], plen - n,
+		"sg_points_on=%d;sg_win=%d;sg_lose=%d;sg_cap=%d;sg_base=%d;sg_maxdiff=%d;sg_balance=%d;sg_overpol=%d;",
+		g_iSgKindCfg[kind][SGKF_POINTS_ON], g_iSgKindCfg[kind][SGKF_WIN], g_iSgKindCfg[kind][SGKF_LOSE],
+		g_iSgKindCfg[kind][SGKF_CAP], g_iSgKindCfg[kind][SGKF_BASE], g_iSgKindCfg[kind][SGKF_MAXDIFF],
+		g_iSgKindCfg[kind][SGKF_BALANCE], g_iSgKindCfg[kind][SGKF_OVERPOL]);
+	n += formatex(payload[n], plen - n,
+		"sg_reward=%d;sg_sysgc=%d;sg_leech=%d;sg_reverse=%d;sg_nade_mode=%d;sg_hp=%d/%d;sg_armor=%d/%d;sg_rule=%d;",
+		g_iSgKindCfg[kind][SGKF_REWARD], g_iSgKindCfg[kind][SGKF_SYSGC], g_iSgKindCfg[kind][SGKF_LEECH],
+		g_iSgKindCfg[kind][SGKF_REVERSE], g_iSgKindCfg[kind][SGKF_NADE_MODE],
+		g_iSgKindCfg[kind][SGKF_HP_CT], g_iSgKindCfg[kind][SGKF_HP_T],
+		g_iSgKindCfg[kind][SGKF_ARMOR_CT], g_iSgKindCfg[kind][SGKF_ARMOR_T],
+		g_iSgKindCfg[kind][SGKF_RULE]);
+	n += formatex(payload[n], plen - n,
+		"sg_paymode=%d;sg_boss=%s;sg_gc=%d;sg_split=%d;sg_bossspec=%d;sg_sponsign=%d;sg_fallback=%d;",
+		g_iSgKindCfg[kind][SGKF_PAYMODE], boss, g_iSgKindCfg[kind][SGKF_GC],
+		g_iSgKindCfg[kind][SGKF_SPLIT], g_iSgKindCfg[kind][SGKF_BOSSSPEC],
+		g_iSgKindCfg[kind][SGKF_SPONSIGN], g_iSgKindCfg[kind][SGKF_FALLBACK]);
+	n += formatex(payload[n], plen - n,
+		"sg_size=%d;sg_map=%s;sg_spawn=%d;sg_win_count=%d;sg_roundtime=%d;sg_freeze=%d;sg_handicap=%d;",
+		g_iSgKindCfg[kind][SGKF_SIZE], map, g_iSgKindCfg[kind][SGKF_SPAWN],
+		g_iSgKindCfg[kind][SGKF_WIN_COUNT], g_iSgKindCfg[kind][SGKF_ROUNDTIME],
+		g_iSgKindCfg[kind][SGKF_FREEZE], g_iSgKindCfg[kind][SGKF_HANDICAP]);
+	n += formatex(payload[n], plen - n,
+		"sg_nades=%d/%d/%d;sg_demo=%d;sg_autosettle=%d;sg_broadcast=%d;sg_dfmin=%d;sg_refund=%d;sg_bossbonus=%d;sg_allowcrack=%d;sg_afk=%d;sg_skip=%d",
+		g_iSgKindCfg[kind][SGKF_NADE_HE], g_iSgKindCfg[kind][SGKF_NADE_FLASH], g_iSgKindCfg[kind][SGKF_NADE_SMOKE],
+		g_iSgKindCfg[kind][SGKF_DEMO], g_iSgKindCfg[kind][SGKF_AUTOSETTLE],
+		g_iSgKindCfg[kind][SGKF_BROADCAST], g_iSgKindCfg[kind][SGKF_DFMIN],
+		g_iSgKindCfg[kind][SGKF_REFUND], g_iSgKindCfg[kind][SGKF_BOSSBONUS],
+		g_iSgKindCfg[kind][SGKF_ALLOWCRACK], g_iSgKindCfg[kind][SGKF_AFK],
+		g_iSgKindCfg[kind][SGKF_SKIP]);
+	return n;
+}
+
+bool:SgKindSave(kind)
+{
+	if (g_hSgSql == Empty_Handle)
+		return false;
+
+	static payload[SG_KIND_PAYLOAD_LEN];
+	SgKindSerialize(kind, payload, charsmax(payload));
+
+	static safe[SG_KIND_PAYLOAD_LEN * 2 + 2];
+	SgSqlEsc(payload, safe, charsmax(safe));
+	new suffix[16], key[32], q[SG_KIND_PAYLOAD_LEN * 2 + 240];
+	formatex(suffix, charsmax(suffix), "kind_%d", kind);
+	SgKey(suffix, key, charsmax(key));
+	formatex(q, charsmax(q),
+		"REPLACE INTO hnsm_signup_roster (rkey,payload,updated) VALUES ('%s','%s',%d)",
+		key, safe, get_systime());
+	SQL_ThreadQuery(g_hSgSql, "SgKindSaved", q);
+	return true;
+}
+
+SgKindSetCurrent(kind, id)
+{
+	if (kind < 0 || kind >= SG_KIND_COUNT)
+		return;
+	g_iSgKind = kind;
+
+	if (g_hSgSql == Empty_Handle)
+	{
+		if (id > 0 && is_user_connected(id))
+			SgTellKey(id, "KIND_ERR_SQL_LOCAL");
+		return;
+	}
+
+	new key[32], q[192];
+	SgKey("kindcur", key, charsmax(key));
+	formatex(q, charsmax(q),
+		"REPLACE INTO hnsm_signup_roster (rkey,payload,updated) VALUES ('%s','%d',%d)",
+		key, kind, get_systime());
+	SQL_ThreadQuery(g_hSgSql, "SgKindSaved", q);
+}
+
+SgKindSyncFromDb(bool:force)
+{
+	if (g_hSgSql == Empty_Handle)
+		return;
+	new now = get_systime();
+	if (!force && now - g_iSgKindSyncAt < 3)
+		return;
+	g_iSgKindSyncAt = now;
+	new inlist[160], pos = 0, q[288];
+	SgKeyListAdd(inlist, charsmax(inlist), pos, "kind_0");
+	SgKeyListAdd(inlist, charsmax(inlist), pos, "kind_1");
+	SgKeyListAdd(inlist, charsmax(inlist), pos, "kind_2");
+	SgKeyListAdd(inlist, charsmax(inlist), pos, "kind_3");
+	SgKeyListAdd(inlist, charsmax(inlist), pos, "kindcur");
+	formatex(q, charsmax(q),
+		"SELECT rkey,payload FROM hnsm_signup_roster WHERE rkey IN (%s)", inlist);
+	SQL_ThreadQuery(g_hSgSql, "SgKindLoaded", q);
+}
+
+public SgKindSyncTick()
+{
+	SgKindSyncFromDb(true);
+}
+
+public SgKindSaved(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime)
+{
+	if (failstate != TQUERY_SUCCESS)
+	{
+		log_amx("[HNSM] kind save SQL error %d: %s", errnum, error);
+		return;
+	}
+	SgKindSyncFromDb(true);
+}
+
+SgKindApplyRow(const key[], const payload[])
+{
+	if (equal(key, "kindcur"))
+	{
+		new k = str_to_num(payload);
+		if (k >= 0 && k < SG_KIND_COUNT)
+			g_iSgKind = k;
+		return;
+	}
+	if (strncmp(key, "kind_", 5) == 0)
+	{
+		new k = str_to_num(key[5]);
+		if (k >= 0 && k < SG_KIND_COUNT)
+		{
+			SgKindDefaultsOne(k);
+			SgKindParsePayload(k, payload);
+		}
+	}
+}
+
+public SgKindLoaded(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime)
+{
+	if (failstate != TQUERY_SUCCESS)
+	{
+		log_amx("[HNSM] kind load SQL error %d: %s", errnum, error);
+		return;
+	}
+
+	new rows = SQL_NumResults(query);
+	new rawkey[32], key[32], payload[SG_KIND_PAYLOAD_LEN];
+	for (new r = 0; r < rows; r++)
+	{
+		SQL_ReadResult(query, 0, rawkey, charsmax(rawkey));
+		SQL_ReadResult(query, 1, payload, charsmax(payload));
+		SgKeySuffix(rawkey, key, charsmax(key));
+		SgKindApplyRow(key, payload);
+		if (r + 1 < rows)
+			SQL_NextRow(query);
+	}
+}
+
+SgKindMsgKey(id, const key[])
+{
+	if (id > 0 && is_user_connected(id))
+		SgTellKey(id, key);
+	else
+		SgSayKey(key);
+}
+
+bool:SgKindCanEdit(id)
+{
+	if (g_hSgSql == Empty_Handle)
+	{
+		SgTellKey(id, "KIND_ERR_SQL_SAVE");
+		return false;
+	}
+	return true;
+}
+
+SgKindShow(id, kind, page)
+{
+	if (kind < 0 || kind >= SG_KIND_COUNT)
+		kind = g_iSgKind;
+	if (kind < 0 || kind >= SG_KIND_COUNT)
+		kind = 0;
+
+	new pages = g_iSgKindPageCount[kind];
+	if (pages < 1)
+		pages = 1;
+	if (page < 0)
+		page = 0;
+	if (page >= pages)
+		page = pages - 1;
+
+	g_iSgKindView[id] = kind;
+	g_iSgKindPage[id] = page;
+	g_iSgMenuScreen[id] = SG_SCREEN_KINDSET;
+
+	static buf[SG_MENU_BUF], val[96];
+	new kindName[32], store[32], n, keys = MENU_KEY_0;
+	new count = 0;
+	new bool:isAdmin = bool:SgIsAdmin(id);
+	SgKindName(id, kind, kindName, charsmax(kindName));
+	SgKindStorageName(id, store, charsmax(store));
+
+	if (pages > 1)
+		n = formatex(buf, charsmax(buf), "\r%L \w[%d/%d]^n", id, "KIND_TITLE_SETUP", kindName, page + 1, pages);
+	else
+		n = formatex(buf, charsmax(buf), "\r%L^n", id, "KIND_TITLE_SETUP", kindName);
+	n += formatex(buf[n], charsmax(buf) - n, "\w%L \y[%s] \w%L \y[%s]^n", id, "KIND_LABEL_KIND", kindName, id, "KIND_LABEL_STORE", store);
+
+	for (new k = 0; k < 7; k++)
+	{
+		if (g_iSgKindPageItems[kind][page][k] >= 0)
+			count++;
+	}
+
+	for (new k = 0; k < 7; k++)
+	{
+		new item = g_iSgKindPageItems[kind][page][k];
+		if (item < 0)
+			continue;
+
+		SgKindItemValue(id, kind, item, val, charsmax(val));
+		if (isAdmin)
+		{
+			n += formatex(buf[n], charsmax(buf) - n, "\r%d. \w%L \y[%s]^n", k + 1, id, g_szSgKindItemKey[item], val);
+			keys |= (1 << k);
+		}
+		else
+		{
+			n += formatex(buf[n], charsmax(buf) - n, "\w%d. %L \y[%s]^n", k + 1, id, g_szSgKindItemKey[item], val);
+		}
+		if ((k == 2 && count > 3) || (k == 5 && count > 6))
+			n += formatex(buf[n], charsmax(buf) - n, SG_BAR);
+	}
+
+	if (pages > 1)
+	{
+		n += formatex(buf[n], charsmax(buf) - n, SG_BAR);
+		if (page > 0)
+		{
+			n += formatex(buf[n], charsmax(buf) - n, "\r8. \w%L^n", id, "COMMON_PREV");
+			keys |= MENU_KEY_8;
+		}
+		else
+			n += formatex(buf[n], charsmax(buf) - n, "\w8. %L^n", id, "COMMON_PREV");
+		if (page < pages - 1)
+		{
+			n += formatex(buf[n], charsmax(buf) - n, "\r9. \w%L^n", id, "COMMON_NEXT");
+			keys |= MENU_KEY_9;
+		}
+		else
+			n += formatex(buf[n], charsmax(buf) - n, "\w9. %L^n", id, "COMMON_NEXT");
+	}
+
+	n += formatex(buf[n], charsmax(buf) - n, SG_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r0. \w%L^n", id, "LANG_BACK");
+	SgMenuShow(id, keys, buf);
+}
+
+SgKindMenuOpen(id, kind, page, back = SG_KIND_BACK_MENU)
+{
+	SgKindSyncFromDb(true);
+	g_iSgKindBack[id] = back;
+	SgKindShow(id, kind, page);
+}
+
+SgKindSubBack(id)
+{
+	SgKindShow(id, g_iSgKindView[id], g_iSgKindPage[id]);
+}
+
+SgKindBackParent(id)
+{
+	switch (g_iSgKindBack[id])
+	{
+		case SG_KIND_BACK_ASK: SgAskKind(id);
+		case SG_KIND_BACK_AD: AdMainShow(id, g_iAdMainPage[id]);
+		default: SgMenuMain(id);
+	}
+}
+
+SgKindMenuKey(id, key)
+{
+	new kind = g_iSgKindView[id];
+	new page = g_iSgKindPage[id];
+
+	if (key == 9)
+	{
+		SgKindBackParent(id);
+		return;
+	}
+	if (key == 7)
+	{
+		if (page > 0)
+			SgKindShow(id, kind, page - 1);
+		return;
+	}
+	if (key == 8)
+	{
+		if (page + 1 < g_iSgKindPageCount[kind])
+			SgKindShow(id, kind, page + 1);
+		return;
+	}
+	if (key < 0 || key > 6)
+		return;
+
+	new item = g_iSgKindPageItems[kind][page][key];
+	if (item < 0)
+	{
+		SgKindShow(id, kind, page);
+		return;
+	}
+	if (!SgIsAdmin(id))
+	{
+		SgDeny(id);
+		SgKindShow(id, kind, page);
+		return;
+	}
+
+	switch (g_iSgKindItemAction[item])
+	{
+		case KA_FIELD:
+		{
+			if (!SgKindCanEdit(id))
+			{
+				SgKindShow(id, kind, page);
+				return;
+			}
+			new res = SgKindCycleField(kind, g_iSgKindItemField[item]);
+			if (res == 1)
+				SgKindSave(kind);
+			else if (res == -1)
+				SgTellKey(id, "KIND_ERR_PICK_BOSS_FIRST");
+			else if (res == -2)
+				SgTellKey(id, "KIND_ERR_BOSS_INVALID");
+			else if (res == -3)
+				SgTellKey(id, "KIND_ERR_GC_RANGE");
+			SgKindShow(id, kind, page);
+		}
+		case KA_BOSS:
+		{
+			if (!SgKindCanEdit(id))
+				SgKindShow(id, kind, page);
+			else
+				SgKindBossMenu(id);
+		}
+		case KA_MAP:
+		{
+			if (!SgKindCanEdit(id))
+				SgKindShow(id, kind, page);
+			else
+				SgKindMapMenu(id);
+		}
+		case KA_HP: SgKindHpMenu(id);
+		case KA_WL: SgKindWlMenu(id);
+		case KA_NADE: SgKindNadeMenu(id);
+		default: SgKindShow(id, kind, page);
+	}
+}
+
+/* ---------- 血量护甲子菜单 ---------- */
+
+SgKindHpMenu(id)
+{
+	if (!SgIsAdmin(id))
+	{
+		SgDeny(id);
+		SgKindSubBack(id);
+		return;
+	}
+	g_iSgMenuScreen[id] = SG_SCREEN_KIND_HP;
+	new kind = g_iSgKindView[id], val[48], kname[32], n;
+	SgKindName(id, kind, kname, charsmax(kname));
+
+	static buf[SG_MENU_BUF];
+	n = formatex(buf, charsmax(buf), "\r%L \y[%s]^n", id, "KIND_HP_TITLE", kname);
+	SgKindFmtField(id, kind, SGKF_HP_CT, val, charsmax(val));
+	n += formatex(buf[n], charsmax(buf) - n, "\r1. \w%L \y[%s]^n", id, "KIND_HP_CT", val);
+	SgKindFmtField(id, kind, SGKF_ARMOR_CT, val, charsmax(val));
+	n += formatex(buf[n], charsmax(buf) - n, "\r2. \w%L \y[%s]^n", id, "KIND_ARMOR_CT", val);
+	n += formatex(buf[n], charsmax(buf) - n, SG_BAR);
+	SgKindFmtField(id, kind, SGKF_HP_T, val, charsmax(val));
+	n += formatex(buf[n], charsmax(buf) - n, "\r3. \w%L \y[%s]^n", id, "KIND_HP_T", val);
+	SgKindFmtField(id, kind, SGKF_ARMOR_T, val, charsmax(val));
+	n += formatex(buf[n], charsmax(buf) - n, "\r4. \w%L \y[%s]^n", id, "KIND_ARMOR_T", val);
+	n += formatex(buf[n], charsmax(buf) - n, SG_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r0. \w%L^n", id, "LANG_BACK");
+	SgMenuShow(id, MENU_KEY_1|MENU_KEY_2|MENU_KEY_3|MENU_KEY_4|MENU_KEY_0, buf);
+}
+
+SgKindHpKey(id, key)
+{
+	if (key == 9)
+	{
+		SgKindSubBack(id);
+		return;
+	}
+	if (key < 0 || key > 3 || !SgIsAdmin(id))
+	{
+		if (!SgIsAdmin(id))
+			SgDeny(id);
+		SgKindHpMenu(id);
+		return;
+	}
+	if (!SgKindCanEdit(id))
+	{
+		SgKindHpMenu(id);
+		return;
+	}
+
+	new field;
+	switch (key)
+	{
+		case 0: field = SGKF_HP_CT;
+		case 1: field = SGKF_ARMOR_CT;
+		case 2: field = SGKF_HP_T;
+		default: field = SGKF_ARMOR_T;
+	}
+	if (SgKindCycleField(g_iSgKindView[id], field) == 1)
+		SgKindSave(g_iSgKindView[id]);
+	SgKindHpMenu(id);
+}
+
+/* ---------- 赢/输分子菜单 ---------- */
+
+SgKindWlMenu(id)
+{
+	if (!SgIsAdmin(id))
+	{
+		SgDeny(id);
+		SgKindSubBack(id);
+		return;
+	}
+	g_iSgMenuScreen[id] = SG_SCREEN_KIND_WL;
+	new kind = g_iSgKindView[id], val[48], kname[32], n;
+	SgKindName(id, kind, kname, charsmax(kname));
+
+	static buf[SG_MENU_BUF];
+	n = formatex(buf, charsmax(buf), "\r%L \y[%s]^n", id, "KIND_WL_TITLE", kname);
+	SgKindFmtField(id, kind, SGKF_WIN, val, charsmax(val));
+	n += formatex(buf[n], charsmax(buf) - n, "\r1. \w%L \y[%s]^n", id, "KIND_WL_WIN", val);
+	SgKindFmtField(id, kind, SGKF_LOSE, val, charsmax(val));
+	n += formatex(buf[n], charsmax(buf) - n, "\r2. \w%L \y[%s]^n", id, "KIND_WL_LOSE", val);
+	n += formatex(buf[n], charsmax(buf) - n, SG_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r0. \w%L^n", id, "LANG_BACK");
+	SgMenuShow(id, MENU_KEY_1|MENU_KEY_2|MENU_KEY_0, buf);
+}
+
+SgKindWlKey(id, key)
+{
+	if (key == 9)
+	{
+		SgKindSubBack(id);
+		return;
+	}
+	if (key < 0 || key > 1 || !SgIsAdmin(id))
+	{
+		if (!SgIsAdmin(id))
+			SgDeny(id);
+		SgKindWlMenu(id);
+		return;
+	}
+	if (!SgKindCanEdit(id))
+	{
+		SgKindWlMenu(id);
+		return;
+	}
+
+	new field = (key == 0) ? SGKF_WIN : SGKF_LOSE;
+	if (SgKindCycleField(g_iSgKindView[id], field) == 1)
+		SgKindSave(g_iSgKindView[id]);
+	SgKindWlMenu(id);
+}
+
+/* ---------- 道具子菜单 ---------- */
+
+SgKindNadeMenu(id)
+{
+	if (!SgIsAdmin(id))
+	{
+		SgDeny(id);
+		SgKindSubBack(id);
+		return;
+	}
+	g_iSgMenuScreen[id] = SG_SCREEN_KIND_NADE;
+	new kind = g_iSgKindView[id], val[64], kname[32], n;
+	SgKindName(id, kind, kname, charsmax(kname));
+
+	static buf[SG_MENU_BUF];
+	new keys = MENU_KEY_0;
+	n = formatex(buf, charsmax(buf), "\r%L \y[%s]^n", id, "KIND_NADE_TITLE", kname);
+
+	if (kind == 0)
+	{
+		SgKindFmtField(id, kind, SGKF_NADE_MODE, val, charsmax(val));
+		n += formatex(buf[n], charsmax(buf) - n, "\r1. \w%L \y[%s]^n", id, "KIND_NADE_MODE", val);
+		n += formatex(buf[n], charsmax(buf) - n, SG_BAR);
+		SgKindFmtField(id, kind, SGKF_NADE_HE, val, charsmax(val));
+		n += formatex(buf[n], charsmax(buf) - n, "\r2. \w%L \y[%s]^n", id, "KIND_NADE_HE", val);
+		SgKindFmtField(id, kind, SGKF_NADE_FLASH, val, charsmax(val));
+		n += formatex(buf[n], charsmax(buf) - n, "\r3. \w%L \y[%s]^n", id, "KIND_NADE_FLASH", val);
+		SgKindFmtField(id, kind, SGKF_NADE_SMOKE, val, charsmax(val));
+		n += formatex(buf[n], charsmax(buf) - n, "\r4. \w%L \y[%s]^n", id, "KIND_NADE_SMOKE", val);
+		keys |= MENU_KEY_1|MENU_KEY_2|MENU_KEY_3|MENU_KEY_4;
+	}
+	else
+	{
+		SgKindFmtField(id, kind, SGKF_NADE_HE, val, charsmax(val));
+		n += formatex(buf[n], charsmax(buf) - n, "\r1. \w%L \y[%s]^n", id, "KIND_NADE_HE", val);
+		SgKindFmtField(id, kind, SGKF_NADE_FLASH, val, charsmax(val));
+		n += formatex(buf[n], charsmax(buf) - n, "\r2. \w%L \y[%s]^n", id, "KIND_NADE_FLASH", val);
+		SgKindFmtField(id, kind, SGKF_NADE_SMOKE, val, charsmax(val));
+		n += formatex(buf[n], charsmax(buf) - n, "\r3. \w%L \y[%s]^n", id, "KIND_NADE_SMOKE", val);
+		keys |= MENU_KEY_1|MENU_KEY_2|MENU_KEY_3;
+	}
+	n += formatex(buf[n], charsmax(buf) - n, SG_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r0. \w%L^n", id, "LANG_BACK");
+	SgMenuShow(id, keys, buf);
+}
+
+SgKindNadeKey(id, key)
+{
+	if (key == 9)
+	{
+		SgKindSubBack(id);
+		return;
+	}
+	if (!SgIsAdmin(id))
+	{
+		SgDeny(id);
+		SgKindNadeMenu(id);
+		return;
+	}
+	if (!SgKindCanEdit(id))
+	{
+		SgKindNadeMenu(id);
+		return;
+	}
+
+	new kind = g_iSgKindView[id];
+	new field = -1;
+	if (kind == 0)
+	{
+		switch (key)
+		{
+			case 0: field = SGKF_NADE_MODE;
+			case 1: field = SGKF_NADE_HE;
+			case 2: field = SGKF_NADE_FLASH;
+			case 3: field = SGKF_NADE_SMOKE;
+		}
+	}
+	else
+	{
+		switch (key)
+		{
+			case 0: field = SGKF_NADE_HE;
+			case 1: field = SGKF_NADE_FLASH;
+			case 2: field = SGKF_NADE_SMOKE;
+		}
+	}
+	if (field >= 0 && SgKindCycleField(kind, field) == 1)
+		SgKindSave(kind);
+	SgKindNadeMenu(id);
+}
+
+/* ---------- 老板选择子菜单 ---------- */
+
+SgKindPlayers(ids[])
+{
+	new count = 0;
+	for (new i = 1; i <= gMaxPlayers; i++)
+	{
+		if (!is_user_connected(i) || is_user_bot(i) || is_user_hltv(i))
+			continue;
+		if (count < 32)
+			ids[count++] = i;
+	}
+	return count;
+}
+
+SgKindBossMenu(id)
+{
+	if (!SgIsAdmin(id))
+	{
+		SgDeny(id);
+		SgKindSubBack(id);
+		return;
+	}
+	g_iSgMenuScreen[id] = SG_SCREEN_KIND_BOSS;
+	g_iSgMenuListPage[id] = 0;
+	SgKindBossShow(id);
+}
+
+SgKindBossShow(id)
+{
+	new ids[32], count = SgKindPlayers(ids);
+	new pages = (count + 6) / 7;
+	if (pages < 1)
+		pages = 1;
+
+	new p = g_iSgMenuListPage[id];
+	if (p < 0)
+		p = 0;
+	if (p >= pages)
+		p = pages - 1;
+	g_iSgMenuListPage[id] = p;
+
+	new kind = g_iSgKindView[id];
+	static buf[SG_MENU_BUF];
+	new n, keys = MENU_KEY_0;
+
+	if (pages > 1)
+		n = formatex(buf, charsmax(buf), "\r%L \w[%d/%d]^n", id, "KIND_BOSS_TITLE", p + 1, pages);
+	else
+		n = formatex(buf, charsmax(buf), "\r%L^n", id, "KIND_BOSS_TITLE");
+
+	if (!count)
+	{
+		n += formatex(buf[n], charsmax(buf) - n, "\w%L^n", id, "KIND_NO_ONLINE");
+		n += formatex(buf[n], charsmax(buf) - n, SG_BAR);
+		n += formatex(buf[n], charsmax(buf) - n, "\r0. \w%L^n", id, "LANG_BACK");
+		SgMenuShow(id, keys, buf);
+		return;
+	}
+
+	new start = p * 7;
+	new pageItems = count - start;
+	if (pageItems > 7)
+		pageItems = 7;
+	for (new k = 0; k < pageItems; k++)
+	{
+		new slot = ids[start + k];
+		new name[32];
+		get_user_name(slot, name, charsmax(name));
+		if (SgKindSlotIsBoss(slot, g_szSgKindBoss[kind]))
+			n += formatex(buf[n], charsmax(buf) - n, "\r%d. \w%s \y%L^n", k + 1, name, id, "LANG_SELECTED");
+		else
+			n += formatex(buf[n], charsmax(buf) - n, "\r%d. \w%s^n", k + 1, name);
+		keys |= (1 << k);
+		if ((k == 2 && pageItems > 3) || (k == 5 && pageItems > 6))
+			n += formatex(buf[n], charsmax(buf) - n, SG_BAR);
+	}
+
+	if (pages > 1)
+	{
+		n += formatex(buf[n], charsmax(buf) - n, SG_BAR);
+		if (p > 0)
+		{
+			n += formatex(buf[n], charsmax(buf) - n, "\r8. \w%L^n", id, "COMMON_PREV");
+			keys |= MENU_KEY_8;
+		}
+		else
+			n += formatex(buf[n], charsmax(buf) - n, "\w8. %L^n", id, "COMMON_PREV");
+		if (p < pages - 1)
+		{
+			n += formatex(buf[n], charsmax(buf) - n, "\r9. \w%L^n", id, "COMMON_NEXT");
+			keys |= MENU_KEY_9;
+		}
+		else
+			n += formatex(buf[n], charsmax(buf) - n, "\w9. %L^n", id, "COMMON_NEXT");
+	}
+	n += formatex(buf[n], charsmax(buf) - n, SG_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r0. \w%L^n", id, "LANG_BACK");
+	SgMenuShow(id, keys, buf);
+}
+
+SgKindBossKey(id, key)
+{
+	if (key == 9)
+	{
+		SgKindSubBack(id);
+		return;
+	}
+
+	new ids[32], count = SgKindPlayers(ids);
+	new pages = (count + 6) / 7;
+	if (pages < 1)
+		pages = 1;
+	new p = g_iSgMenuListPage[id];
+
+	if (key == 7)
+	{
+		if (p > 0)
+			g_iSgMenuListPage[id] = p - 1;
+		SgKindBossShow(id);
+		return;
+	}
+	if (key == 8)
+	{
+		if (p + 1 < pages)
+			g_iSgMenuListPage[id] = p + 1;
+		SgKindBossShow(id);
+		return;
+	}
+	if (key < 0 || key > 6)
+	{
+		SgKindBossShow(id);
+		return;
+	}
+	if (!SgIsAdmin(id))
+	{
+		SgDeny(id);
+		SgKindBossShow(id);
+		return;
+	}
+	if (!SgKindCanEdit(id))
+	{
+		SgKindBossShow(id);
+		return;
+	}
+
+	new idx = p * 7 + key;
+	if (idx < 0 || idx >= count)
+	{
+		SgKindBossShow(id);
+		return;
+	}
+	new slot = ids[idx];
+	new ident[SG_ID_LEN], clean[SG_ID_LEN], name[32], kind = g_iSgKindView[id];
+	SgIdentity(slot, ident, charsmax(ident));
+	SgKindClean(ident, clean, charsmax(clean));
+	copy(g_szSgKindBoss[kind], charsmax(g_szSgKindBoss[]), clean);
+	get_user_name(slot, name, charsmax(name));
+	SgKindSave(kind);
+	SgTellKey(id, "KIND_BOSS_SET", name);
+	SgKindSubBack(id);
+}
+
+/* ---------- 地图选择子菜单 ---------- */
+
+SgKindMapMenu(id)
+{
+	if (!SgIsAdmin(id))
+	{
+		SgDeny(id);
+		SgKindSubBack(id);
+		return;
+	}
+	g_iSgMenuScreen[id] = SG_SCREEN_KIND_MAP;
+	g_iSgMenuListPage[id] = 0;
+	SgMenuLoadMaps();
+	SgKindMapShow(id);
+}
+
+SgKindMapShow(id)
+{
+	new total = g_iSgMapCount + 1;
+	new pages = (total + 6) / 7;
+	if (pages < 1)
+		pages = 1;
+
+	new p = g_iSgMenuListPage[id];
+	if (p < 0)
+		p = 0;
+	if (p >= pages)
+		p = pages - 1;
+	g_iSgMenuListPage[id] = p;
+
+	new kind = g_iSgKindView[id];
+	static buf[SG_MENU_BUF];
+	new n, keys = MENU_KEY_0;
+
+	if (pages > 1)
+		n = formatex(buf, charsmax(buf), "\r%L \w[%d/%d]^n", id, "SGM_MAPPICK_TITLE", p + 1, pages);
+	else
+		n = formatex(buf, charsmax(buf), "\r%L^n", id, "SGM_MAPPICK_TITLE");
+
+	new start = p * 7;
+	new pageItems = total - start;
+	if (pageItems > 7)
+		pageItems = 7;
+	for (new k = 0; k < pageItems; k++)
+	{
+		new idx = start + k;
+		new bool:isCur;
+		if (idx == 0)
+		{
+			isCur = bool:(g_szSgKindMap[kind][0] == 0);
+			if (isCur)
+				n += formatex(buf[n], charsmax(buf) - n, "\r%d. \w%L \y%L^n", k + 1, id, "SGM_MAP_RANDOM", id, "LANG_SELECTED");
+			else
+				n += formatex(buf[n], charsmax(buf) - n, "\r%d. \w%L^n", k + 1, id, "SGM_MAP_RANDOM");
+		}
+		else
+		{
+			new map[32];
+			copy(map, charsmax(map), g_szSgMaps[idx - 1]);
+			isCur = bool:equal(g_szSgKindMap[kind], map);
+			if (isCur)
+				n += formatex(buf[n], charsmax(buf) - n, "\r%d. \w%s \y%L^n", k + 1, map, id, "LANG_SELECTED");
+			else
+				n += formatex(buf[n], charsmax(buf) - n, "\r%d. \w%s^n", k + 1, map);
+		}
+		keys |= (1 << k);
+		if ((k == 2 && pageItems > 3) || (k == 5 && pageItems > 6))
+			n += formatex(buf[n], charsmax(buf) - n, SG_BAR);
+	}
+
+	if (pages > 1)
+	{
+		n += formatex(buf[n], charsmax(buf) - n, SG_BAR);
+		if (p > 0)
+		{
+			n += formatex(buf[n], charsmax(buf) - n, "\r8. \w%L^n", id, "COMMON_PREV");
+			keys |= MENU_KEY_8;
+		}
+		else
+			n += formatex(buf[n], charsmax(buf) - n, "\w8. %L^n", id, "COMMON_PREV");
+		if (p < pages - 1)
+		{
+			n += formatex(buf[n], charsmax(buf) - n, "\r9. \w%L^n", id, "COMMON_NEXT");
+			keys |= MENU_KEY_9;
+		}
+		else
+			n += formatex(buf[n], charsmax(buf) - n, "\w9. %L^n", id, "COMMON_NEXT");
+	}
+	n += formatex(buf[n], charsmax(buf) - n, SG_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r0. \w%L^n", id, "LANG_BACK");
+	SgMenuShow(id, keys, buf);
+}
+
+SgKindMapKey(id, key)
+{
+	if (key == 9)
+	{
+		SgKindSubBack(id);
+		return;
+	}
+
+	new total = g_iSgMapCount + 1;
+	new pages = (total + 6) / 7;
+	if (pages < 1)
+		pages = 1;
+	new p = g_iSgMenuListPage[id];
+
+	if (key == 7)
+	{
+		if (p > 0)
+			g_iSgMenuListPage[id] = p - 1;
+		SgKindMapShow(id);
+		return;
+	}
+	if (key == 8)
+	{
+		if (p + 1 < pages)
+			g_iSgMenuListPage[id] = p + 1;
+		SgKindMapShow(id);
+		return;
+	}
+	if (key < 0 || key > 6)
+	{
+		SgKindMapShow(id);
+		return;
+	}
+	if (!SgIsAdmin(id))
+	{
+		SgDeny(id);
+		SgKindMapShow(id);
+		return;
+	}
+	if (!SgKindCanEdit(id))
+	{
+		SgKindMapShow(id);
+		return;
+	}
+
+	new idx = p * 7 + key;
+	if (idx < 0 || idx >= total)
+	{
+		SgKindMapShow(id);
+		return;
+	}
+	new kind = g_iSgKindView[id];
+	if (idx == 0)
+	{
+		g_szSgKindMap[kind][0] = 0;
+		SgTellKey(id, "KIND_MAP_SET_RANDOM");
+	}
+	else
+	{
+		copy(g_szSgKindMap[kind], charsmax(g_szSgKindMap[]), g_szSgMaps[idx - 1]);
+		SgTellKey(id, "KIND_MAP_SET", g_szSgKindMap[kind]);
+	}
+	SgKindSave(kind);
+	SgKindSubBack(id);
+}
+
+/* ---------- 开赛校验与落地 ---------- */
+
+bool:SgKindCanLaunch(id, kind)
+{
+	if (kind < 0 || kind >= SG_KIND_COUNT)
+		kind = 0;
+	if (kind != 1)
+		return true;
+
+	new gc = g_iSgKindCfg[kind][SGKF_GC];
+	if (gc < 5 || gc > 2000)
+	{
+		SgKindMsgKey(id, "KIND_ERR_SPONSOR_GC");
+		return false;
+	}
+	if (!HnsmKindSponsorIsAvailable())
+	{
+		SgKindMsgKey(id, "KIND_ERR_GC_UNAVAILABLE");
+		return false;
+	}
+	if (g_iSgKindCfg[kind][SGKF_PAYMODE])
+	{
+		if (!g_szSgKindBoss[kind][0])
+		{
+			SgKindMsgKey(id, "KIND_ERR_BOSS_REQUIRED");
+			return false;
+		}
+		new bossSlot = SgKindBossSlot(kind);
+		if (bossSlot <= 0)
+		{
+			if (g_iSgKindCfg[kind][SGKF_FALLBACK])
+				SgKindMsgKey(id, "KIND_ERR_BOSS_OFFLINE_FALLBACK");
+			else
+			{
+				SgKindMsgKey(id, "KIND_ERR_BOSS_OFFLINE_NOFALLBACK");
+				return false;
+			}
+		}
+		else if (hns_gc_player_ready(bossSlot) && hns_gc_get_player(bossSlot) < gc)
+		{
+			if (g_iSgKindCfg[kind][SGKF_FALLBACK])
+				SgKindMsgKey(id, "KIND_ERR_BOSS_POOR_FALLBACK");
+			else
+			{
+				SgKindMsgKey(id, "KIND_ERR_BOSS_POOR_NOFALLBACK");
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
+bool:SgKindStart(id)
+{
+	if (id > 0 && !SgIsAdmin(id))
+	{
+		SgDeny(id);
+		return false;
+	}
+	if (Match_stats)
+	{
+		SgKindMsgKey(id, "SG_ALREADY_RUNNING");
+		return false;
+	}
+	if (g_bSgLaunchPending)
+	{
+		SgKindMsgKey(id, "SG_LAUNCH_PREPARING");
+		return false;
+	}
+	if (g_eSgState != SG_LOCKED)
+	{
+		SgKindMsgKey(id, g_eSgState == SG_OPEN ? "SG_CLOSE_FIRST_BARE" : "KIND_ERR_NO_ROSTER");
+		return false;
+	}
+
+	SgPruneOffline();
+	if (g_iSgCount < SG_MIN)
+	{
+		SgKindMsgKey(id, "KIND_ERR_NOT_ENOUGH");
+		return false;
+	}
+	return SgLaunch(id) != 0;
+}
+
+SgKindApply(kind)
+{
+	if (kind < 0 || kind >= SG_KIND_COUNT)
+		kind = 0;
+
+	set_cvar_float("hnsm_signup_win", float(g_iSgKindCfg[kind][SGKF_WIN]) / 100.0);
+	set_cvar_float("hnsm_signup_lose", float(g_iSgKindCfg[kind][SGKF_LOSE]) / 100.0);
+	set_cvar_float("hnsm_signup_cap", float(g_iSgKindCfg[kind][SGKF_CAP]) / 100.0);
+	set_cvar_float("hnsm_signup_base", float(g_iSgKindCfg[kind][SGKF_BASE]) / 100.0);
+	set_cvar_float("hnsm_signup_maxdiff", float(g_iSgKindCfg[kind][SGKF_MAXDIFF]) / 100.0);
+	set_cvar_num("hnsm_signup_balance", g_iSgKindCfg[kind][SGKF_BALANCE]);
+	set_cvar_num("hnsm_signup_ignore", g_iSgKindCfg[kind][SGKF_OVERPOL]);
+	set_cvar_num("hnsm_signup_size", g_iSgKindCfg[kind][SGKF_SIZE]);
+	set_cvar_num("hnsm_signup_broadcast", g_iSgKindCfg[kind][SGKF_BROADCAST]);
+
+	new autoSettle = 0;
+	if (g_iSgKindCfg[kind][SGKF_POINTS_ON] && g_iSgKindCfg[kind][SGKF_AUTOSETTLE])
+		autoSettle = 1;
+	set_cvar_num("hnsm_signup_autosettle", autoSettle);
+
+	new rounds = g_iSgKindCfg[kind][SGKF_WIN_COUNT];
+	set_cvar_num("hns_win_count", rounds);
+	g_WinCount = rounds;
+
+	set_cvar_float("hnsm_roundtime", float(g_iSgKindCfg[kind][SGKF_ROUNDTIME]) / 100.0);
+
+	new freeze = g_iSgKindCfg[kind][SGKF_FREEZE];
+	set_cvar_num("hns_timer", freeze);
+	g_Timer = freeze;
+
+	Match_HP_CT = g_iSgKindCfg[kind][SGKF_HP_CT];
+	Match_HP_T = g_iSgKindCfg[kind][SGKF_HP_T];
+	Match_armor_CT = g_iSgKindCfg[kind][SGKF_ARMOR_CT];
+	Match_armor_T = g_iSgKindCfg[kind][SGKF_ARMOR_T];
+	set_cvar_num("hns_hiders_armor", Match_armor_T);
+	set_cvar_num("hns_seekers_armor", Match_armor_CT);
+
+	if (kind == 1 || (kind == 0 && g_iSgKindCfg[kind][SGKF_NADE_MODE]))
+	{
+		set_cvar_num("hns_hiders_hegrenade", g_iSgKindCfg[kind][SGKF_NADE_HE]);
+		set_cvar_num("hns_hiders_flashbangs", g_iSgKindCfg[kind][SGKF_NADE_FLASH]);
+		set_cvar_num("hns_hiders_smokegrenade", g_iSgKindCfg[kind][SGKF_NADE_SMOKE]);
+	}
+
+	Match_record = g_iSgKindCfg[kind][SGKF_DEMO] != 0;
+	set_cvar_num("hnsm_demo", g_iSgKindCfg[kind][SGKF_DEMO]);
+}

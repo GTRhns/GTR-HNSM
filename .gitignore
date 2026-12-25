@@ -1,0 +1,8 @@
+compiled/
+*.amxx
+addons/amxmodx/data/
+addons/amxmodx/logs/
+*.log
+*.bak
+*.bak_*
+.DS_Store

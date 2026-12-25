@@ -1,0 +1,1089 @@
+/* ============================================================
+ *  局种规则落地:
+ *    个人局: DF 门槛 / 跳过 / 挂机踢出
+ *    娱乐局: 逆转 / 系统奖励 (吸血参数保留但不生效)
+ *    赞助局: GBIC 冻结/分成/回退/署名/老板观战 (hns2 原子接口)
+ * ============================================================ */
+
+#define SG_KIND_REC_MAX    16
+#define SG_KIND_CR_MAX     32
+#define SG_KIND_TASK_RETRY 4321
+
+enum
+{
+	SG_SP_MODE_NONE = 0,
+	SG_SP_MODE_BOSS,
+	SG_SP_MODE_SYSTEM
+}
+
+enum
+{
+	SG_ESC_IDLE = 0,
+	SG_ESC_RESERVING,
+	SG_ESC_RESERVED,
+	SG_ESC_SETTLING,
+	SG_ESC_REFUNDING,
+	SG_ESC_DONE
+}
+
+enum
+{
+	SG_CR_IDLE = 0,
+	SG_CR_PENDING,
+	SG_CR_SENDING,
+	SG_CR_DONE
+}
+
+new const g_szKindSpawnClasses[2][] = { "info_player_start", "info_player_deathmatch" };
+new Float:g_flKindRevSpawn[2][32][3];
+new g_iKindRevSpawnCount[2];
+
+new g_iKindActive;
+new bool:g_bKindMatchActive;
+new bool:g_bKindAfkOn;
+new bool:g_bKindReverseOn;
+new bool:g_bKindRewardOn;
+new g_iKindRewardGc;
+new bool:g_bKindSponsorSign;
+new g_iKindSplit;
+new g_szKindToken[24];
+
+new g_szKindRecSteam[SG_KIND_REC_MAX][40];
+new g_szKindRecName[SG_KIND_REC_MAX][32];
+new g_iKindRecTeam[SG_KIND_REC_MAX];
+new g_iKindRecCount;
+
+new g_bSpSession;
+new g_bSpEnded;
+new bool:g_bSpPlanBuilt;
+new bool:g_bSpSettlePlanned;
+new bool:g_bSpCreditsPlanned;
+new bool:g_bSpRefundAll;
+new bool:g_bSpReserveFailed;
+new bool:g_bSpFallbackUsed;
+new bool:g_bSpBossGone;
+new bool:g_bSpDoneLogged;
+new bool:g_bSpReservedAny;
+new g_iSpMode;
+new g_iSpPool;
+new g_iSpSplit;
+new g_iSpFallback;
+new g_iSpWinner;
+new g_szSpBossAuth[40];
+new g_szSpBossName[32];
+
+new g_iSpEscCount;
+new g_iSpEscPhase[SG_KIND_REC_MAX];
+new g_iSpEscBusy[SG_KIND_REC_MAX];
+new g_iSpEscRetry[SG_KIND_REC_MAX];
+new g_iSpEscAmount[SG_KIND_REC_MAX];
+new g_szSpEscTxid[SG_KIND_REC_MAX][64];
+new g_szSpEscSteam[SG_KIND_REC_MAX][40];
+new g_iSpEscPayout[SG_KIND_REC_MAX];
+
+new g_iSpPlanCount;
+new g_szSpPlanSteam[SG_KIND_REC_MAX][40];
+new g_iSpPlanPayout[SG_KIND_REC_MAX];
+
+new g_iCrCount;
+new g_iCrSeq;
+new g_iCrPhase[SG_KIND_CR_MAX];
+new g_iCrBusy[SG_KIND_CR_MAX];
+new g_iCrRetry[SG_KIND_CR_MAX];
+new g_iCrAmount[SG_KIND_CR_MAX];
+new g_szCrTxid[SG_KIND_CR_MAX][64];
+new g_szCrSteam[SG_KIND_CR_MAX][40];
+new g_szCrRef[SG_KIND_CR_MAX][48];
+
+/* ---------- 身份/Steam helpers ---------- */
+
+bool:HnsmKindIdentitySteam(const ident[], out[], outLen)
+{
+	out[0] = EOS;
+	if (!ident[0] || ident[0] != 'S' || ident[1] != ':')
+		return false;
+
+	new auth[40];
+	copy(auth, charsmax(auth), ident[2]);
+	if (!auth[0] || !contain(auth, "STEAM_"))
+		return false;
+	if (containi(auth, "STEAM_ID") != -1 || containi(auth, "PENDING") != -1
+		|| containi(auth, "BOT") != -1 || containi(auth, "LAN") != -1)
+		return false;
+	if (equali(auth, "STEAM_0:0:0") || equali(auth, "STEAM_1:0:0"))
+		return false;
+
+	copy(out, outLen, auth);
+	return true;
+}
+
+bool:HnsmKindPlayerSteam(id, out[], outLen)
+{
+	out[0] = EOS;
+	if (id < 1 || id > gMaxPlayers || !is_user_connected(id))
+		return false;
+	if (!SgPlayerIsSteam(id))
+		return false;
+
+	new auth[40];
+	get_user_authid(id, auth, charsmax(auth));
+	if (!auth[0])
+		return false;
+
+	copy(out, outLen, auth);
+	return true;
+}
+
+/* ---------- 报名/开赛前筛选 ---------- */
+
+bool:HnsmKindSignupBlock(id, const ident[])
+{
+	if (g_iSgKind == 1)
+	{
+		new steam[40];
+		if (!HnsmKindIdentitySteam(ident, steam, charsmax(steam))
+			|| !HnsmKindPlayerSteam(id, steam, charsmax(steam)))
+		{
+			SgTellKey(id, "SG_SPONSOR_STEAM_ONLY");
+			return true;
+		}
+	}
+	if (g_iSgKind == 2 && g_iSgKindCfg[2][SGKF_DFMIN] > 0 && !g_iSgKindCfg[2][SGKF_SKIP])
+	{
+		new minv = g_iSgKindCfg[2][SGKF_DFMIN];
+		new minpts = minv * SG_SCALE;
+		if (TrieKeyExists(g_tSgPts, ident) && SgPtsGet(ident) < minpts)
+		{
+			SgTellKey(id, "SG_DF_BELOW", minv);
+			return true;
+		}
+	}
+	return false;
+}
+
+SgKindPruneForKind(kind)
+{
+	new changed;
+
+	if (kind == 2 && g_iSgKindCfg[2][SGKF_DFMIN] > 0 && !g_iSgKindCfg[2][SGKF_SKIP])
+	{
+		new minv = g_iSgKindCfg[2][SGKF_DFMIN];
+		new minpts = minv * SG_SCALE;
+		new removed;
+		for (new i = g_iSgCount - 1; i >= 0; i--)
+		{
+			if (SgPtsGet(g_szSgId[i]) < minpts)
+			{
+				SgRemoveAt(i);
+				removed++;
+			}
+		}
+		if (removed)
+		{
+			SgSayKey("SG_DF_PRUNE", removed, minv);
+			changed += removed;
+		}
+	}
+
+	if (kind == 1)
+	{
+		new removed;
+		new steam[40];
+		for (new i = g_iSgCount - 1; i >= 0; i--)
+		{
+			new slot = SgSlotOf(g_szSgId[i]);
+			new bool:ok;
+			if (slot)
+				ok = HnsmKindPlayerSteam(slot, steam, charsmax(steam));
+			else
+				ok = HnsmKindIdentitySteam(g_szSgId[i], steam, charsmax(steam));
+			if (!ok)
+			{
+				SgRemoveAt(i);
+				removed++;
+			}
+		}
+		if (removed)
+		{
+			SgSayKey("SG_SPONSOR_PRUNE_GUEST", removed);
+			changed += removed;
+		}
+
+		if (g_iSgKindCfg[1][SGKF_BOSSSPEC] && g_szSgKindBoss[1][0])
+		{
+			new bossClean[SG_ID_LEN], ident[SG_ID_LEN];
+			SgKindClean(g_szSgKindBoss[1], bossClean, charsmax(bossClean));
+			for (new i = g_iSgCount - 1; i >= 0; i--)
+			{
+				SgKindClean(g_szSgId[i], ident, charsmax(ident));
+				if (equal(ident, bossClean))
+				{
+					SgRemoveAt(i);
+					changed++;
+					break;
+				}
+			}
+		}
+	}
+	return changed;
+}
+
+bool:HnsmKindSponsorBusy()
+{
+	for (new i = 0; i < g_iSpEscCount; i++)
+	{
+		if (g_iSpEscPhase[i] != SG_ESC_IDLE && g_iSpEscPhase[i] != SG_ESC_DONE)
+			return true;
+	}
+	return g_bSpSession && !g_bSpDoneLogged;
+}
+
+/* ---------- 个人局: 挂机踢出 ---------- */
+
+bool:HnsmKindAfkKick(id)
+{
+	if (get_cvar_num("hns_afktime") <= 0)
+		return false;
+	if (!Match_stats || !g_bKindMatchActive || !g_bKindAfkOn)
+		return false;
+	if (id < 1 || id > gMaxPlayers || g_bKindAfkKicked[id])
+		return false;
+	if (!is_user_connected(id) || !is_user_alive(id) || !g_bPhaseLive)
+		return false;
+
+	new name[32], secs = get_cvar_num("hns_afktime");
+	if (secs < MIN_AFK_TIME)
+		secs = MIN_AFK_TIME;
+	get_user_name(id, name, charsmax(name));
+
+	g_bKindAfkKicked[id] = true;
+	hnsm_say(id, "MATCH_MOVED_SPECTATOR");
+	HnsmSetSpectator(id);
+	SgSayKey("SG_KIND_AFK_KICK", name, secs);
+	log_amx("[HNSM] afk kick id=%d name=%s secs=%d kind=%d", id, name, secs, g_iKindActive);
+	return true;
+}
+
+/* ---------- 娱乐局: 逆转 ---------- */
+
+HnsmKindCacheRevSpawns()
+{
+	g_iKindRevSpawnCount[0] = 0;
+	g_iKindRevSpawnCount[1] = 0;
+	for (new side = 0; side < 2; side++)
+	{
+		new ent = 0;
+		while (g_iKindRevSpawnCount[side] < 32
+			&& (ent = engfunc(EngFunc_FindEntityByString, ent, "classname", g_szKindSpawnClasses[side])) != 0)
+		{
+			new Float:origin[3];
+			pev(ent, pev_origin, origin);
+			g_flKindRevSpawn[side][g_iKindRevSpawnCount[side]][0] = origin[0];
+			g_flKindRevSpawn[side][g_iKindRevSpawnCount[side]][1] = origin[1];
+			g_flKindRevSpawn[side][g_iKindRevSpawnCount[side]][2] = origin[2];
+			g_iKindRevSpawnCount[side]++;
+		}
+	}
+}
+
+HnsmKindApplyReverse(id)
+{
+	if (!g_bKindReverseOn || !Match_stats || g_bPaused || !is_user_alive(id))
+		return;
+	new team = get_user_team(id);
+	if (team != 1 && team != 2)
+		return;
+
+	if (g_iKindRevSpawnCount[0] == 0 && g_iKindRevSpawnCount[1] == 0)
+		HnsmKindCacheRevSpawns();
+
+	new pool = (team == 1) ? 0 : 1;
+	if (g_iKindRevSpawnCount[pool] > 0)
+	{
+		new idx = random_num(0, g_iKindRevSpawnCount[pool] - 1);
+		new Float:origin[3];
+		origin[0] = g_flKindRevSpawn[pool][idx][0];
+		origin[1] = g_flKindRevSpawn[pool][idx][1];
+		origin[2] = g_flKindRevSpawn[pool][idx][2];
+		engfunc(EngFunc_SetOrigin, id, origin);
+		new Float:zero[3];
+		set_pev(id, pev_velocity, zero);
+	}
+
+	if (team == 1)
+		cs_set_user_model(id, "gign");
+	else
+		cs_set_user_model(id, "terror");
+}
+
+/* ---------- 原子 GBIC 信用队列 ---------- */
+
+HnsmKindTxEnsureRetry()
+{
+	if (!task_exists(SG_KIND_TASK_RETRY))
+		set_task(2.0, "TaskHnsmKindTxRetry", SG_KIND_TASK_RETRY, _, _, "b");
+}
+
+bool:HnsmKindCreditSend(slot)
+{
+	if (slot < 0 || slot >= g_iCrCount)
+		return false;
+	if (g_iCrPhase[slot] != SG_CR_PENDING && g_iCrPhase[slot] != SG_CR_SENDING)
+		return false;
+	if (g_iCrBusy[slot])
+		return true;
+	if (!hns_gc_is_sql())
+	{
+		HnsmKindTxEnsureRetry();
+		return false;
+	}
+
+	if (hns_gc_credit_steam(g_szCrSteam[slot], g_szCrTxid[slot], g_iCrAmount[slot], g_szCrRef[slot], slot))
+	{
+		g_iCrBusy[slot] = true;
+		g_iCrPhase[slot] = SG_CR_SENDING;
+		g_iCrRetry[slot] = 0;
+		return true;
+	}
+	g_iCrRetry[slot]++;
+	if (g_iCrRetry[slot] == 1)
+		log_amx("[HNSM] gc credit enqueue deferred txid=%s amount=%d", g_szCrTxid[slot], g_iCrAmount[slot]);
+	HnsmKindTxEnsureRetry();
+	return false;
+}
+
+HnsmKindCreditQueueAdd(const steam[], amount, const ref[])
+{
+	if (amount < 1 || !steam[0])
+		return 0;
+	if (!hns_gc_is_sql())
+	{
+		log_amx("[HNSM] gc credit unavailable ref=%s steam=%s amount=%d", ref, steam, amount);
+		return 0;
+	}
+
+	new slot = -1;
+	for (new i = 0; i < g_iCrCount; i++)
+	{
+		if (g_iCrPhase[i] == SG_CR_IDLE || g_iCrPhase[i] == SG_CR_DONE)
+		{
+			slot = i;
+			break;
+		}
+	}
+	if (slot < 0 && g_iCrCount < SG_KIND_CR_MAX)
+		slot = g_iCrCount++;
+	if (slot < 0)
+	{
+		log_amx("[HNSM] gc credit queue full ref=%s steam=%s amount=%d", ref, steam, amount);
+		return 0;
+	}
+
+	g_iCrPhase[slot] = SG_CR_PENDING;
+	g_iCrBusy[slot] = false;
+	g_iCrRetry[slot] = 0;
+	g_iCrAmount[slot] = amount;
+	copy(g_szCrSteam[slot], charsmax(g_szCrSteam[]), steam);
+	copy(g_szCrRef[slot], charsmax(g_szCrRef[]), ref);
+	formatex(g_szCrTxid[slot], charsmax(g_szCrTxid[]), "hnsmcr:%s:%d", g_szKindToken, ++g_iCrSeq);
+	HnsmKindCreditSend(slot);
+	return 1;
+}
+
+/* ---------- 赞助局 GBIC 冻结/结算/退款 ---------- */
+
+bool:HnsmKindEscSend(idx)
+{
+	if (idx < 0 || idx >= g_iSpEscCount)
+		return false;
+	new phase = g_iSpEscPhase[idx];
+	if (phase != SG_ESC_RESERVING && phase != SG_ESC_SETTLING && phase != SG_ESC_REFUNDING)
+		return false;
+	if (g_iSpEscBusy[idx])
+		return true;
+	if (!hns_gc_is_sql())
+	{
+		HnsmKindTxEnsureRetry();
+		return false;
+	}
+
+	new bool:ok;
+	switch (phase)
+	{
+		case SG_ESC_RESERVING:
+			ok = bool:hns_gc_reserve_steam(g_szSpBossAuth, g_szSpEscTxid[idx], g_iSpEscAmount[idx], "hnsm_sponsor_reserve", idx);
+		case SG_ESC_SETTLING:
+			ok = bool:hns_gc_settle(g_szSpEscTxid[idx], g_szSpEscSteam[idx], g_iSpEscPayout[idx], "hnsm_sponsor_settle", idx);
+		case SG_ESC_REFUNDING:
+			ok = bool:hns_gc_refund(g_szSpEscTxid[idx], "hnsm_sponsor_refund", idx);
+	}
+	if (ok)
+	{
+		g_iSpEscBusy[idx] = true;
+		g_iSpEscRetry[idx] = 0;
+		return true;
+	}
+	g_iSpEscRetry[idx]++;
+	if (g_iSpEscRetry[idx] == 1)
+		log_amx("[HNSM] sponsor tx enqueue deferred rec=%d phase=%d txid=%s", idx, phase, g_szSpEscTxid[idx]);
+	HnsmKindTxEnsureRetry();
+	return false;
+}
+
+HnsmKindEscHasPhase(phase)
+{
+	for (new i = 0; i < g_iSpEscCount; i++)
+	{
+		if (g_iSpEscPhase[i] == phase)
+			return 1;
+	}
+	return 0;
+}
+
+HnsmKindEscHasActive()
+{
+	for (new i = 0; i < g_iSpEscCount; i++)
+	{
+		new p = g_iSpEscPhase[i];
+		if (p != SG_ESC_IDLE && p != SG_ESC_DONE)
+			return 1;
+	}
+	return 0;
+}
+
+HnsmKindEscRefundReserved()
+{
+	for (new i = 0; i < g_iSpEscCount; i++)
+	{
+		if (g_iSpEscPhase[i] == SG_ESC_RESERVED)
+		{
+			g_iSpEscPhase[i] = SG_ESC_REFUNDING;
+			HnsmKindEscSend(i);
+		}
+	}
+}
+
+HnsmKindSponsorBuildPlan(winner)
+{
+	g_bSpPlanBuilt = true;
+	g_iSpPlanCount = 0;
+	if (winner != HT_A && winner != HT_B)
+		return;
+
+	new winCount, loseCount, total;
+	for (new i = 0; i < g_iKindRecCount; i++)
+	{
+		if (!g_szKindRecSteam[i][0])
+			continue;
+		total++;
+		if (g_iKindRecTeam[i] == winner)
+			winCount++;
+		else if (g_iKindRecTeam[i] == HT_A || g_iKindRecTeam[i] == HT_B)
+			loseCount++;
+	}
+	if (!total)
+		return;
+
+	if (g_iSpSplit)
+	{
+		new base = g_iSpPool / total;
+		new rem = g_iSpPool - base * total;
+		new order = 0;
+		for (new i = 0; i < g_iKindRecCount; i++)
+		{
+			if (!g_szKindRecSteam[i][0])
+				continue;
+			new pay = base + (order < rem ? 1 : 0);
+			order++;
+			if (pay > 0)
+			{
+				copy(g_szSpPlanSteam[g_iSpPlanCount], charsmax(g_szSpPlanSteam[]), g_szKindRecSteam[i]);
+				g_iSpPlanPayout[g_iSpPlanCount] = pay;
+				g_iSpPlanCount++;
+			}
+		}
+		return;
+	}
+
+	new winPool = g_iSpPool * 3 / 4;
+	new losePool = g_iSpPool - winPool;
+	new winOrder, loseOrder;
+	if (winCount > 0)
+	{
+		new base = winPool / winCount;
+		new rem = winPool - base * winCount;
+		for (new i = 0; i < g_iKindRecCount; i++)
+		{
+			if (!g_szKindRecSteam[i][0] || g_iKindRecTeam[i] != winner)
+				continue;
+			new pay = base + (winOrder < rem ? 1 : 0);
+			winOrder++;
+			if (pay > 0)
+			{
+				copy(g_szSpPlanSteam[g_iSpPlanCount], charsmax(g_szSpPlanSteam[]), g_szKindRecSteam[i]);
+				g_iSpPlanPayout[g_iSpPlanCount] = pay;
+				g_iSpPlanCount++;
+			}
+		}
+	}
+	if (loseCount > 0)
+	{
+		new base = losePool / loseCount;
+		new rem = losePool - base * loseCount;
+		for (new i = 0; i < g_iKindRecCount; i++)
+		{
+			if (!g_szKindRecSteam[i][0] || g_iKindRecTeam[i] == winner)
+				continue;
+			if (g_iKindRecTeam[i] != HT_A && g_iKindRecTeam[i] != HT_B)
+				continue;
+			new pay = base + (loseOrder < rem ? 1 : 0);
+			loseOrder++;
+			if (pay > 0)
+			{
+				copy(g_szSpPlanSteam[g_iSpPlanCount], charsmax(g_szSpPlanSteam[]), g_szKindRecSteam[i]);
+				g_iSpPlanPayout[g_iSpPlanCount] = pay;
+				g_iSpPlanCount++;
+			}
+		}
+	}
+}
+
+HnsmKindSponsorDisplay(out[], len)
+{
+	if (g_bKindSponsorSign && g_szSpBossName[0])
+		copy(out, len, g_szSpBossName);
+	else
+		HnsmText(0, "KIND_SPONSOR_HIDDEN", out, len);
+}
+
+HnsmKindSponsorIssueSystem()
+{
+	if (g_bSpCreditsPlanned || !g_bSpPlanBuilt)
+		return;
+	g_bSpCreditsPlanned = true;
+
+	new issued;
+	for (new i = 0; i < g_iSpPlanCount; i++)
+	{
+		if (g_iSpPlanPayout[i] < 1 || !g_szSpPlanSteam[i][0])
+			continue;
+		if (HnsmKindCreditQueueAdd(g_szSpPlanSteam[i], g_iSpPlanPayout[i],
+			g_bSpFallbackUsed ? "hnsm_sponsor_fallback" : "hnsm_sponsor_system"))
+			issued++;
+	}
+
+	new spName[32], splitName[32];
+	HnsmKindSponsorDisplay(spName, charsmax(spName));
+	HnsmText(0, g_iSpSplit ? "KIND_SPLIT_EVEN" : "KIND_SPLIT_3_1", splitName, charsmax(splitName));
+	if (!issued)
+	{
+		SgSayKey("SG_SPONSOR_NO_PRIZE");
+		log_amx("[HNSM] sponsor system payout none pool=%d fallback=%d winner=%d", g_iSpPool, g_bSpFallbackUsed, g_iSpWinner);
+		return;
+	}
+	if (g_bSpFallbackUsed)
+		SgSayKey("SG_SPONSOR_FALLBACK_PAID", g_iSpPool);
+	else
+		SgSayKey("SG_SPONSOR_PAID", spName, g_iSpPool, splitName);
+	log_amx("[HNSM] sponsor system payout issued=%d pool=%d fallback=%d winner=%d", issued, g_iSpPool, g_bSpFallbackUsed, g_iSpWinner);
+}
+
+HnsmKindSponsorPlanEscrowSettle()
+{
+	if (g_bSpSettlePlanned || !g_bSpPlanBuilt)
+		return;
+	if (HnsmKindEscHasPhase(SG_ESC_RESERVING))
+		return;
+	if (g_iSpEscCount <= 0)
+		return;
+
+	g_bSpSettlePlanned = true;
+	new assigned;
+	for (new i = 0; i < g_iSpEscCount; i++)
+	{
+		g_szSpEscSteam[i][0] = EOS;
+		g_iSpEscPayout[i] = 0;
+		if (i < g_iSpPlanCount && g_iSpPlanPayout[i] > 0 && g_szSpPlanSteam[i][0])
+		{
+			copy(g_szSpEscSteam[i], charsmax(g_szSpEscSteam[]), g_szSpPlanSteam[i]);
+			g_iSpEscPayout[i] = g_iSpPlanPayout[i];
+			assigned++;
+		}
+		if (g_iSpEscPhase[i] == SG_ESC_RESERVED)
+		{
+			g_iSpEscPhase[i] = SG_ESC_SETTLING;
+			HnsmKindEscSend(i);
+		}
+	}
+
+	new spName[32], splitName[32];
+	HnsmKindSponsorDisplay(spName, charsmax(spName));
+	HnsmText(0, g_iSpSplit ? "KIND_SPLIT_EVEN" : "KIND_SPLIT_3_1", splitName, charsmax(splitName));
+	SgSayKey("SG_SPONSOR_PAID", spName, g_iSpPool, splitName);
+	log_amx("[HNSM] sponsor escrow settle planned slots=%d assigned=%d pool=%d winner=%d", g_iSpEscCount, assigned, g_iSpPool, g_iSpWinner);
+}
+
+HnsmKindSponsorReserveFailed()
+{
+	if (g_bSpReserveFailed)
+		return;
+	g_bSpReserveFailed = true;
+	if (g_iSpFallback)
+		g_bSpFallbackUsed = true;
+	g_bSpRefundAll = true;
+	log_amx("[HNSM] sponsor reserve failed, fallback=%d pool=%d", g_iSpFallback, g_iSpPool);
+	if (g_bSpFallbackUsed)
+		SgSayKey("SG_SPONSOR_FALLBACK_START");
+	else
+		SgSayKey("SG_SPONSOR_NO_PRIZE");
+	HnsmKindEscRefundReserved();
+	HnsmKindSponsorCheck();
+}
+
+HnsmKindSponsorCheck()
+{
+	if (!g_bSpSession)
+		return;
+
+	if (!g_bSpEnded)
+	{
+		if (g_bSpRefundAll)
+			HnsmKindEscRefundReserved();
+		return;
+	}
+
+	if (g_iSpWinner != HT_A && g_iSpWinner != HT_B)
+	{
+		if (!g_bSpRefundAll)
+			g_bSpRefundAll = true;
+		HnsmKindEscRefundReserved();
+	}
+	else if (HnsmKindEscHasPhase(SG_ESC_RESERVING))
+	{
+		return;
+	}
+	else if (g_bSpPlanBuilt)
+	{
+		if (g_iSpMode == SG_SP_MODE_SYSTEM || g_bSpFallbackUsed)
+		{
+			HnsmKindSponsorIssueSystem();
+		}
+		else if (g_bSpRefundAll || g_bSpReserveFailed)
+		{
+			HnsmKindEscRefundReserved();
+		}
+		else if (g_iSpPlanCount < 1)
+		{
+			g_bSpRefundAll = true;
+			HnsmKindEscRefundReserved();
+		}
+		else if (!g_bSpSettlePlanned)
+		{
+			HnsmKindSponsorPlanEscrowSettle();
+		}
+	}
+
+	if (!HnsmKindEscHasActive() && !g_bSpDoneLogged)
+	{
+		g_bSpDoneLogged = true;
+		if (g_iSpWinner != HT_A && g_iSpWinner != HT_B)
+		{
+			if (g_iSpMode == SG_SP_MODE_BOSS && g_bSpReservedAny)
+				SgSayKey("SG_SPONSOR_REFUNDED", g_iSpPool);
+		}
+		else if (!g_bSpFallbackUsed && g_iSpMode == SG_SP_MODE_BOSS
+			&& (g_bSpReserveFailed || g_iSpEscCount == 0))
+			SgSayKey("SG_SPONSOR_NO_PRIZE");
+		log_amx("[HNSM] sponsor session done pool=%d winner=%d fallback=%d refundAll=%d escCount=%d planCount=%d",
+			g_iSpPool, g_iSpWinner, g_bSpFallbackUsed, g_bSpRefundAll, g_iSpEscCount, g_iSpPlanCount);
+	}
+}
+
+public hns_gc_txn_result(iStatus, iBalance, const szTxid[], iData)
+{
+	if (strncmp(szTxid, "hnsmes:", 7) == 0)
+	{
+		new idx = -1;
+		for (new i = 0; i < g_iSpEscCount; i++)
+		{
+			if (g_iSpEscPhase[i] != SG_ESC_IDLE && g_iSpEscPhase[i] != SG_ESC_DONE
+				&& equal(g_szSpEscTxid[i], szTxid))
+			{
+				idx = i;
+				break;
+			}
+		}
+		if (idx < 0)
+			return;
+		g_iSpEscBusy[idx] = false;
+		new phase = g_iSpEscPhase[idx];
+
+		if (iStatus == HNS_GC_TXN_SQL_ERROR)
+		{
+			g_iSpEscRetry[idx]++;
+			if (g_iSpEscRetry[idx] <= 3 || g_iSpEscRetry[idx] % 30 == 0)
+				log_amx("[HNSM] sponsor tx SQL error rec=%d phase=%d status=%d txid=%s retry=%d", idx, phase, iStatus, szTxid, g_iSpEscRetry[idx]);
+			HnsmKindTxEnsureRetry();
+			return;
+		}
+
+		if (phase == SG_ESC_RESERVING)
+		{
+			if (iStatus == HNS_GC_TXN_OK)
+			{
+				log_amx("[HNSM] sponsor reserve ok rec=%d amount=%d txid=%s", idx, g_iSpEscAmount[idx], szTxid);
+				g_bSpReservedAny = true;
+				if (g_bSpRefundAll || g_bSpReserveFailed)
+				{
+					g_iSpEscPhase[idx] = SG_ESC_REFUNDING;
+					HnsmKindEscSend(idx);
+				}
+				else
+					g_iSpEscPhase[idx] = SG_ESC_RESERVED;
+			}
+			else
+			{
+				log_amx("[HNSM] sponsor reserve FAILED rec=%d amount=%d status=%d txid=%s", idx, g_iSpEscAmount[idx], iStatus, szTxid);
+				g_iSpEscPhase[idx] = SG_ESC_DONE;
+				HnsmKindSponsorReserveFailed();
+				return;
+			}
+		}
+		else if (phase == SG_ESC_SETTLING)
+		{
+			if (iStatus == HNS_GC_TXN_OK)
+				log_amx("[HNSM] sponsor settle ok rec=%d payout=%d steam=%s txid=%s", idx, g_iSpEscPayout[idx], g_szSpEscSteam[idx], szTxid);
+			else
+				log_amx("[HNSM] sponsor settle FAILED rec=%d payout=%d status=%d txid=%s", idx, g_iSpEscPayout[idx], iStatus, szTxid);
+			g_iSpEscPhase[idx] = SG_ESC_DONE;
+		}
+		else if (phase == SG_ESC_REFUNDING)
+		{
+			if (iStatus == HNS_GC_TXN_OK)
+				log_amx("[HNSM] sponsor refund ok rec=%d amount=%d txid=%s", idx, g_iSpEscAmount[idx], szTxid);
+			else
+				log_amx("[HNSM] sponsor refund FAILED rec=%d amount=%d status=%d txid=%s", idx, g_iSpEscAmount[idx], iStatus, szTxid);
+			g_iSpEscPhase[idx] = SG_ESC_DONE;
+		}
+		HnsmKindSponsorCheck();
+		return;
+	}
+
+	if (strncmp(szTxid, "hnsmcr:", 7) == 0)
+	{
+		new slot = -1;
+		for (new i = 0; i < g_iCrCount; i++)
+		{
+			if (g_iCrPhase[i] != SG_CR_IDLE && g_iCrPhase[i] != SG_CR_DONE
+				&& equal(g_szCrTxid[i], szTxid))
+			{
+				slot = i;
+				break;
+			}
+		}
+		if (slot < 0)
+			return;
+		g_iCrBusy[slot] = false;
+		if (iStatus == HNS_GC_TXN_OK)
+		{
+			log_amx("[HNSM] gc credit ok slot=%d amount=%d steam=%s ref=%s txid=%s",
+				slot, g_iCrAmount[slot], g_szCrSteam[slot], g_szCrRef[slot], szTxid);
+			g_iCrPhase[slot] = SG_CR_DONE;
+		}
+		else if (iStatus == HNS_GC_TXN_SQL_ERROR)
+		{
+			g_iCrRetry[slot]++;
+			if (g_iCrRetry[slot] <= 3 || g_iCrRetry[slot] % 30 == 0)
+				log_amx("[HNSM] gc credit SQL error slot=%d txid=%s retry=%d", slot, szTxid, g_iCrRetry[slot]);
+			g_iCrPhase[slot] = SG_CR_PENDING;
+			HnsmKindTxEnsureRetry();
+		}
+		else
+		{
+			log_amx("[HNSM] gc credit FAILED slot=%d amount=%d steam=%s ref=%s status=%d txid=%s",
+				slot, g_iCrAmount[slot], g_szCrSteam[slot], g_szCrRef[slot], iStatus, szTxid);
+			g_iCrPhase[slot] = SG_CR_DONE;
+		}
+		return;
+	}
+}
+
+public TaskHnsmKindTxRetry()
+{
+	new bool:any;
+	for (new i = 0; i < g_iSpEscCount; i++)
+	{
+		new p = g_iSpEscPhase[i];
+		if (p == SG_ESC_RESERVING || p == SG_ESC_SETTLING || p == SG_ESC_REFUNDING)
+		{
+			any = true;
+			if (!g_iSpEscBusy[i])
+				HnsmKindEscSend(i);
+		}
+	}
+	for (new i = 0; i < g_iCrCount; i++)
+	{
+		new p = g_iCrPhase[i];
+		if (p == SG_CR_PENDING || p == SG_CR_SENDING)
+		{
+			any = true;
+			if (!g_iCrBusy[i])
+				HnsmKindCreditSend(i);
+		}
+	}
+	if (!any)
+		remove_task(SG_KIND_TASK_RETRY);
+}
+
+/* ---------- 局种开始/结束 ---------- */
+
+HnsmKindSnapshotRoster()
+{
+	g_iKindRecCount = 0;
+	if (!g_bSgMatch)
+		return;
+
+	for (new i = 0; i < g_iSgCount && g_iKindRecCount < SG_KIND_REC_MAX; i++)
+	{
+		new steam[40];
+		if (!HnsmKindIdentitySteam(g_szSgId[i], steam, charsmax(steam)))
+			continue;
+		if (g_iSgTeam[i] != HT_A && g_iSgTeam[i] != HT_B)
+			continue;
+
+		copy(g_szKindRecSteam[g_iKindRecCount], charsmax(g_szKindRecSteam[]), steam);
+		SgDisplayName(i, g_szKindRecName[g_iKindRecCount], charsmax(g_szKindRecName[]));
+		g_iKindRecTeam[g_iKindRecCount] = g_iSgTeam[i];
+		g_iKindRecCount++;
+	}
+}
+
+HnsmKindStartMatch()
+{
+	g_iKindActive = g_iSgKind;
+	g_bKindMatchActive = true;
+
+	g_bKindAfkOn = g_iSgKindCfg[g_iSgKind][SGKF_AFK] != 0;
+	g_bKindReverseOn = (g_iSgKind == 0 && g_iSgKindCfg[0][SGKF_REVERSE] != 0);
+	if (g_bKindReverseOn)
+		SgSayKey("SG_KIND_REVERSE_ON");
+	g_bKindRewardOn = (g_iSgKind == 0 && g_iSgKindCfg[0][SGKF_REWARD] != 0);
+	g_iKindRewardGc = g_iSgKindCfg[0][SGKF_SYSGC];
+	arrayset(g_bKindAfkKicked, false, sizeof g_bKindAfkKicked);
+
+	formatex(g_szKindToken, charsmax(g_szKindToken), "%d_%d_%d",
+		get_systime(), get_cvar_num("hostport"), random_num(1000, 9999));
+
+	HnsmKindSnapshotRoster();
+
+	if (!g_bSgMatch || g_iSgKind != 1)
+		return;
+
+	if (HnsmKindSponsorBusy())
+	{
+		log_amx("[HNSM] sponsor start blocked by busy previous tx");
+		return;
+	}
+
+	g_bSpSession = false;
+	g_bSpEnded = false;
+	g_bSpPlanBuilt = false;
+	g_bSpSettlePlanned = false;
+	g_bSpCreditsPlanned = false;
+	g_bSpRefundAll = false;
+	g_bSpReserveFailed = false;
+	g_bSpFallbackUsed = false;
+	g_bSpBossGone = false;
+	g_bSpDoneLogged = false;
+	g_bSpReservedAny = false;
+	g_iSpWinner = HT_NONE;
+	g_iSpPlanCount = 0;
+	g_iSpEscCount = 0;
+	g_szSpBossAuth[0] = EOS;
+	g_szSpBossName[0] = EOS;
+
+	g_iKindPool = g_iSgKindCfg[1][SGKF_GC];
+	g_iKindSplit = g_iSgKindCfg[1][SGKF_SPLIT];
+	g_iSpPool = g_iKindPool;
+	g_iSpSplit = g_iKindSplit;
+	g_iSpFallback = g_iSgKindCfg[1][SGKF_FALLBACK];
+	g_bKindSponsorSign = g_iSgKindCfg[1][SGKF_SPONSIGN] != 0;
+
+	new bossSlot = SgKindBossSlot(1);
+	if (bossSlot > 0)
+		get_user_name(bossSlot, g_szSpBossName, charsmax(g_szSpBossName));
+	else
+	{
+		new bossIdent[SG_ID_LEN];
+		SgKindClean(g_szSgKindBoss[1], bossIdent, charsmax(bossIdent));
+		HnsmKindIdentitySteam(bossIdent, g_szSpBossAuth, charsmax(g_szSpBossAuth));
+		copy(g_szSpBossName, charsmax(g_szSpBossName), bossIdent);
+	}
+
+	if (g_iSgKindCfg[1][SGKF_BOSSSPEC] && bossSlot > 0)
+		HnsmSetSpectator(bossSlot);
+
+	g_bSpSession = true;
+	if (!g_iSgKindCfg[1][SGKF_PAYMODE])
+	{
+		g_iSpMode = SG_SP_MODE_SYSTEM;
+		log_amx("[HNSM] sponsor start mode=system pool=%d split=%d sign=%d", g_iSpPool, g_iSpSplit, g_iSgKindCfg[1][SGKF_SPONSIGN]);
+		return;
+	}
+
+	g_iSpMode = SG_SP_MODE_BOSS;
+	if (bossSlot <= 0 || !HnsmKindPlayerSteam(bossSlot, g_szSpBossAuth, charsmax(g_szSpBossAuth)))
+	{
+		if (g_iSpFallback)
+		{
+			g_bSpFallbackUsed = true;
+			SgSayKey("SG_SPONSOR_FALLBACK_START");
+		}
+		else
+		{
+			g_bSpReserveFailed = true;
+			g_bSpRefundAll = true;
+		}
+		log_amx("[HNSM] sponsor start boss unavailable fallback=%d", g_bSpFallbackUsed);
+		return;
+	}
+
+	if (hns_gc_is_sql() && hns_gc_player_ready(bossSlot)
+		&& hns_gc_get_player(bossSlot) < g_iSpPool)
+	{
+		new bal = hns_gc_get_player(bossSlot);
+		log_amx("[HNSM] sponsor boss balance insufficient have=%d need=%d fallback=%d", bal, g_iSpPool, g_iSpFallback);
+		if (g_iSpFallback)
+		{
+			g_bSpFallbackUsed = true;
+			SgSayKey("SG_SPONSOR_FALLBACK_START");
+		}
+		else
+		{
+			g_bSpReserveFailed = true;
+			g_bSpRefundAll = true;
+		}
+		return;
+	}
+
+	if (!hns_gc_is_sql())
+	{
+		log_amx("[HNSM] sponsor start during gc unavailable, no prize until sql ready");
+		if (g_iSpFallback)
+			g_bSpFallbackUsed = true;
+		else
+		{
+			g_bSpReserveFailed = true;
+			g_bSpRefundAll = true;
+		}
+		return;
+	}
+
+	new resN = g_iKindRecCount;
+	if (g_iSpPool < resN)
+		resN = g_iSpPool;
+	if (resN < 1)
+	{
+		log_amx("[HNSM] sponsor no steam recipients, no prize");
+		g_bSpReserveFailed = true;
+		g_bSpRefundAll = true;
+		return;
+	}
+
+	g_iSpEscCount = resN;
+	for (new i = 0; i < resN; i++)
+	{
+		new amt = g_iSpPool / resN;
+		if (i < g_iSpPool % resN)
+			amt++;
+		g_iSpEscPhase[i] = SG_ESC_RESERVING;
+		g_iSpEscBusy[i] = false;
+		g_iSpEscRetry[i] = 0;
+		g_iSpEscAmount[i] = amt;
+		g_szSpEscSteam[i][0] = EOS;
+		g_iSpEscPayout[i] = 0;
+		formatex(g_szSpEscTxid[i], charsmax(g_szSpEscTxid[]), "hnsmes:%s:%d", g_szKindToken, i);
+		HnsmKindEscSend(i);
+	}
+	log_amx("[HNSM] sponsor start mode=boss boss=%s pool=%d split=%d fallback=%d slots=%d recs=%d",
+		g_szSpBossAuth, g_iSpPool, g_iSpSplit, g_iSpFallback, resN, g_iKindRecCount);
+}
+
+HnsmKindOnMatchEnd(winner)
+{
+	if (!g_bKindMatchActive)
+		return;
+	g_bKindMatchActive = false;
+
+	if (g_iKindActive == 1 && g_bSpSession)
+	{
+		g_bSpEnded = true;
+		g_iSpWinner = winner;
+		HnsmKindSponsorBuildPlan(winner);
+		if (winner != HT_A && winner != HT_B)
+		{
+			g_bSpRefundAll = true;
+			HnsmKindEscRefundReserved();
+			log_amx("[HNSM] sponsor match ended without winner, refunding");
+		}
+		HnsmKindSponsorCheck();
+		return;
+	}
+
+	if (g_iKindActive == 0 && g_bKindRewardOn && g_iKindRewardGc > 0
+		&& (winner == HT_A || winner == HT_B))
+	{
+		new issued, steam[40];
+		for (new i = 0; i < g_iKindRecCount; i++)
+		{
+			if (g_iKindRecTeam[i] != winner || !g_szKindRecSteam[i][0])
+				continue;
+			copy(steam, charsmax(steam), g_szKindRecSteam[i]);
+			if (HnsmKindCreditQueueAdd(steam, g_iKindRewardGc, "hnsm_casual_reward"))
+				issued++;
+		}
+		if (issued > 0)
+		{
+			SgSayKey("SG_REWARD_SYSTEM", issued, g_iKindRewardGc);
+			log_amx("[HNSM] casual system reward issued=%d each=%d winner=%d", issued, g_iKindRewardGc, winner);
+		}
+		else
+			log_amx("[HNSM] casual system reward none pool=%d winner=%d", g_iKindRewardGc, winner);
+	}
+}
+
+HnsmKindOnDisconnect(id)
+{
+	if (id >= 1 && id <= gMaxPlayers)
+		g_bKindAfkKicked[id] = false;
+
+	if (!g_bSpSession || g_iSpMode != SG_SP_MODE_BOSS || g_bSpBossGone)
+		return;
+	if (g_bSpSettlePlanned || g_bSpCreditsPlanned)
+		return;
+
+	new auth[40];
+	get_user_authid(id, auth, charsmax(auth));
+	if (!auth[0] || !g_szSpBossAuth[0] || !equali(auth, g_szSpBossAuth))
+		return;
+
+	g_bSpBossGone = true;
+	if (g_iSpFallback)
+		g_bSpFallbackUsed = true;
+	g_bSpRefundAll = true;
+	log_amx("[HNSM] sponsor boss disconnected auth=%s fallback=%d", auth, g_bSpFallbackUsed);
+	SgSayKey("SG_SPONSOR_BOSS_LEFT", g_szSpBossName);
+	HnsmKindEscRefundReserved();
+	HnsmKindSponsorCheck();
+}
+
+HnsmKindSponsorHudArgs(nm[], nmLen, split[], splitLen)
+{
+	HnsmKindSponsorDisplay(nm, nmLen);
+	HnsmText(0, g_iKindSplit ? "KIND_SPLIT_EVEN" : "KIND_SPLIT_3_1", split, splitLen);
+}
+
+bool:HnsmKindSponsorIsAvailable()
+{
+	return hns_gc_is_sql();
+}

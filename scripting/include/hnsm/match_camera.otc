@@ -1,0 +1,196 @@
+/* ============================================================
+ *  比赛视角锁定: 存活第一人称 / 死亡与观战只看同队第一人称
+ *  - 比赛期间强制 mp_forcechasecam 2 / mp_forcecamera 2 / sv_cheats 0
+ *  - 拦截 cameraview(/cam,/camera)、thirdperson、cam_command、cl_thirdperson
+ *  - 观战目标只能同队, 观察者强制 OBS_IN_EYE
+ *  - 比赛结束恢复原 cvar
+ * ============================================================ */
+
+new bool:g_bCamLockActive;
+new g_iCamOldForceChase;
+new g_iCamOldForceCam;
+new g_iCamOldCheats;
+new Float:g_flCamCmdAt[MAX_PLAYERS + 1];
+new Float:g_flCamCheckAt[MAX_PLAYERS + 1];
+
+HnsmCamInit()
+{
+	RegisterHookChain(RG_CBasePlayer_Observer_IsValidTarget, "HnsmCamObserverIsValidTarget", false);
+
+	register_clcmd("thirdperson", "HnsmCamCmdBlocked");
+	register_clcmd("cam_command", "HnsmCamCmdBlocked");
+	register_clcmd("cameraview", "HnsmCamCmdBlocked");
+	register_clcmd("cl_thirdperson", "HnsmCamCmdBlocked");
+	register_clcmd("chase_active", "HnsmCamCmdBlocked");
+	register_clcmd("say /cam", "HnsmCamCmdBlocked");
+	register_clcmd("say_team /cam", "HnsmCamCmdBlocked");
+	register_clcmd("say /camera", "HnsmCamCmdBlocked");
+	register_clcmd("say_team /camera", "HnsmCamCmdBlocked");
+	register_clcmd("spec_mode", "HnsmCamSpecMode");
+	register_clcmd("specmode", "HnsmCamSpecMode");
+}
+
+public HnsmCamCmdBlocked(id)
+{
+	if (Match_stats)
+		return PLUGIN_HANDLED;
+	return PLUGIN_CONTINUE;
+}
+
+public HnsmCamSpecMode(id)
+{
+	if (!Match_stats)
+		return PLUGIN_CONTINUE;
+
+	static arg[8];
+	read_argv(1, arg, charsmax(arg));
+	if (equal(arg, "4"))
+		return PLUGIN_CONTINUE;
+	return PLUGIN_HANDLED;
+}
+
+HnsmCamSide(id)
+{
+	if (id < 1 || id > gMaxPlayers || !is_user_connected(id))
+		return 0;
+
+	new CsTeams:team = cs_get_user_team(id);
+	if (team == CS_TEAM_T)
+		return HSIDE_T;
+	if (team == CS_TEAM_CT)
+		return HSIDE_CT;
+
+	new rteam = g_iRoster[id];
+	if (rteam == HT_A)
+		return g_iSideMap[HT_A];
+	if (rteam == HT_B)
+		return g_iSideMap[HT_B];
+	return 0;
+}
+
+bool:HnsmCamSameTeam(id, target)
+{
+	if (id < 1 || id > gMaxPlayers || target < 1 || target > gMaxPlayers || id == target)
+		return false;
+	if (!is_user_connected(id) || !is_user_connected(target))
+		return false;
+	if (is_user_hltv(id) || is_user_hltv(target))
+		return false;
+	if (!is_user_alive(target))
+		return false;
+
+	new sid = HnsmCamSide(id);
+	if (!sid)
+		return false;
+	return sid == HnsmCamSide(target);
+}
+
+public HnsmCamObserverIsValidTarget(id, target, bool:bSameTeam)
+{
+	#pragma unused bSameTeam
+	if (!Match_stats)
+		return HC_CONTINUE;
+	if (id < 1 || id > gMaxPlayers || is_user_bot(id) || is_user_hltv(id))
+		return HC_CONTINUE;
+	if (!HnsmCamSameTeam(id, target))
+	{
+		SetHookChainReturn(ATYPE_BOOL, false);
+		return HC_SUPERCEDE;
+	}
+	return HC_CONTINUE;
+}
+
+HnsmCamApply(bool:on)
+{
+	if (on)
+	{
+		if (g_bCamLockActive)
+			return;
+		g_iCamOldForceChase = get_cvar_num("mp_forcechasecam");
+		g_iCamOldForceCam = get_cvar_num("mp_forcecamera");
+		g_iCamOldCheats = get_cvar_num("sv_cheats");
+		set_cvar_num("mp_forcechasecam", 2);
+		set_cvar_num("mp_forcecamera", 2);
+		if (g_iCamOldCheats != 0)
+			set_cvar_num("sv_cheats", 0);
+		g_bCamLockActive = true;
+		client_cmd(0, "cl_thirdperson 0");
+		for (new i = 1; i <= gMaxPlayers; i++)
+		{
+			if (!is_user_connected(i))
+				continue;
+			g_flCamCmdAt[i] = 0.0;
+			g_flCamCheckAt[i] = 0.0;
+			if (is_user_alive(i))
+				set_view(i, CAMERA_NONE);
+		}
+		return;
+	}
+
+	if (!g_bCamLockActive)
+		return;
+	g_bCamLockActive = false;
+	set_cvar_num("mp_forcechasecam", g_iCamOldForceChase);
+	set_cvar_num("mp_forcecamera", g_iCamOldForceCam);
+	if (g_iCamOldCheats != 0)
+		set_cvar_num("sv_cheats", g_iCamOldCheats);
+	for (new i = 1; i <= gMaxPlayers; i++)
+	{
+		if (is_user_connected(i) && is_user_alive(i))
+			set_view(i, CAMERA_NONE);
+	}
+}
+
+HnsmCamOnSpawn(id)
+{
+	if (!Match_stats || id < 1 || id > gMaxPlayers || !is_user_connected(id) || is_user_connecting(id))
+		return;
+	set_view(id, CAMERA_NONE);
+	client_cmd(id, "cl_thirdperson 0");
+	g_flCamCmdAt[id] = get_gametime() + 1.0;
+}
+
+HnsmCamEnforce(id)
+{
+	if (id < 1 || id > gMaxPlayers || !is_user_connected(id) || is_user_connecting(id))
+		return;
+	if (is_user_bot(id) || is_user_hltv(id))
+		return;
+
+	if (cs_get_user_team(id) == CS_TEAM_SPECTATOR && is_user_alive(id))
+		HnsmSetSpectator(id);
+
+	new Float:now = get_gametime();
+	if (!is_user_alive(id))
+	{
+		if (now < g_flCamCheckAt[id])
+			return;
+		g_flCamCheckAt[id] = now + 0.1;
+
+		new mode = get_entvar(id, var_iuser1);
+		if (mode != OBS_IN_EYE && mode != OBS_NONE)
+		{
+			if (get_member(id, m_afPhysicsFlags) & PFLAG_OBSERVER)
+				rg_set_observer_mode(id, OBS_IN_EYE);
+			else
+				set_entvar(id, var_iuser1, OBS_IN_EYE);
+		}
+
+		new target = get_entvar(id, var_iuser2);
+		if (target >= 1 && target <= gMaxPlayers && target != id && !HnsmCamSameTeam(id, target))
+		{
+			if (get_member(id, m_afPhysicsFlags) & PFLAG_OBSERVER)
+				rg_observer_find_next_player(id, false);
+		}
+	}
+	else
+	{
+		set_view(id, CAMERA_NONE);
+	}
+
+	if (now >= g_flCamCmdAt[id])
+	{
+		g_flCamCmdAt[id] = now + 2.0;
+		client_cmd(id, "cl_thirdperson 0");
+	}
+}

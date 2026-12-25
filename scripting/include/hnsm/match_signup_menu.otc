@@ -1,0 +1,1707 @@
+/* ============================================================
+ *  报名菜单: /sgmenu 四页 + 子菜单, 全部用 show_menu 手写
+ *  同时承接按新 cvar 分组 (SgGroup) 与结算 (SgSettle)
+ * ============================================================ */
+
+#define SG_MENU_BUF     1024
+#define SG_MAX_MAPS     512
+#define SG_BAR          "\w────────────^n"
+#define SG_KIND_BACK_MENU 0
+#define SG_KIND_BACK_ASK  1
+#define SG_KIND_BACK_AD   2
+#define SG_SWAP_TARGET_LOOSE  300
+#define SG_SWAP_TARGET_STRICT 100
+
+enum
+{
+	SG_SCREEN_MAIN,
+	SG_SCREEN_MAP,
+	SG_SCREEN_MAPPICK,
+	SG_SCREEN_SIZE,
+	SG_SCREEN_GROUP,
+	SG_SCREEN_REMOVE,
+	SG_SCREEN_SWAP,
+	SG_SCREEN_CONFIRM_PTS,
+	SG_SCREEN_CONFIRM_RESET,
+	SG_SCREEN_KIND,
+	SG_SCREEN_KINDSET,
+	SG_SCREEN_KIND_BOSS,
+	SG_SCREEN_KIND_MAP,
+	SG_SCREEN_KIND_HP,
+	SG_SCREEN_KIND_NADE,
+	SG_SCREEN_KIND_WL
+}
+
+new g_iSgMenuId;
+new g_iSgMenuPage[33];
+new g_iSgMenuScreen[33];
+new g_iSgMenuListPage[33];
+new bool:g_bSgMenuActive[33];
+new g_szSgMaps[SG_MAX_MAPS][32];
+new g_iSgMapCount;
+
+SgMenuInit()
+{
+	register_clcmd("say /sgmenu", "SgMenuOpen");
+	register_clcmd("say_team /sgmenu", "SgMenuOpen");
+	g_iSgMenuId = register_menuid("HnsmSignupMenu");
+	register_menucmd(g_iSgMenuId, 1023, "SgMenuHandler");
+}
+
+SgMenuShow(id, keys, const buf[])
+{
+	reset_menu(id);
+	show_menu(id, keys, buf, -1, "HnsmSignupMenu");
+}
+
+SgMenuDisconnect(id)
+{
+	remove_task(id + SG_TASK_MENU_REFRESH);
+	remove_task(id + SG_TASK_AUTH);
+	g_iSgAuthRetry[id] = 0;
+	g_bSgMenuActive[id] = false;
+	g_iSgMenuPage[id] = 0;
+	g_iSgMenuScreen[id] = SG_SCREEN_MAIN;
+	g_iSgMenuListPage[id] = 0;
+	SgKindDisconnect(id);
+}
+
+public SgMenuOpen(id)
+{
+	if (!is_user_connected(id) || is_user_bot(id) || is_user_hltv(id))
+		return PLUGIN_HANDLED;
+	SgKindSyncFromDb(true);
+	SgMenuMain(id);
+	return PLUGIN_HANDLED;
+}
+
+SgMenuMain(id)
+{
+	g_bSgMenuActive[id] = true;
+	g_iSgMenuScreen[id] = SG_SCREEN_MAIN;
+	if (g_iSgMenuPage[id] < 0 || g_iSgMenuPage[id] > 3)
+		g_iSgMenuPage[id] = 0;
+
+	static buf[SG_MENU_BUF];
+	new keys;
+	switch (g_iSgMenuPage[id])
+	{
+		case 0: keys = SgMenuMainPage1(id, buf, charsmax(buf));
+		case 1: keys = SgMenuMainPage2(id, buf, charsmax(buf));
+		case 2: keys = SgMenuMainPage3(id, buf, charsmax(buf));
+		default: keys = SgMenuMainPage4(id, buf, charsmax(buf));
+	}
+	SgMenuShow(id, keys, buf);
+}
+
+public SgMenuRefreshTask(taskid)
+{
+	new id = taskid - SG_TASK_MENU_REFRESH;
+	if (id < 1 || id > gMaxPlayers || !is_user_connected(id) || is_user_bot(id) || is_user_hltv(id))
+		return;
+	if (!g_bSgMenuActive[id] || Match_stats || g_bSgLaunchPending)
+		return;
+	if (g_iSgMenuScreen[id] != SG_SCREEN_MAIN)
+		return;
+	if (g_eSgState != SG_OPEN && g_eSgState != SG_CLOSED)
+		return;
+	SgMenuMain(id);
+}
+
+SgMenuRefreshLater(id)
+{
+	if (id < 1 || id > gMaxPlayers || !is_user_connected(id))
+		return;
+	remove_task(id + SG_TASK_MENU_REFRESH);
+	set_task(0.12, "SgMenuRefreshTask", id + SG_TASK_MENU_REFRESH);
+}
+
+SgMapLabel(id, out[], len)
+{
+	if (g_szSgMapNext[0])
+		copy(out, len, g_szSgMapNext);
+	else if (g_bSgMapRandom)
+		HnsmText(id, "SGM_MAP_RANDOM", out, len);
+	else
+		HnsmText(id, "HUB_SERVER_MAP", out, len);
+}
+
+SgMenuMainPage1(id, buf[], blen)
+{
+	new st[32];
+	switch (g_eSgState)
+	{
+		case SG_OPEN: HnsmText(id, "HUB_SG_OPEN", st, charsmax(st));
+		case SG_LOCKED: HnsmText(id, g_bSgLaunchPending ? "SGM_SG_PREP" : "HUB_SG_LOCKED", st, charsmax(st));
+		default: HnsmText(id, "HUB_SG_CLOSED", st, charsmax(st));
+	}
+
+	new full = 2 * SgSize();
+	new n, keys = MENU_KEY_2|MENU_KEY_3|MENU_KEY_4|MENU_KEY_5|MENU_KEY_6|MENU_KEY_7|MENU_KEY_9|MENU_KEY_0;
+	new ksum[64], mapsel[32];
+	SgKindSummary(id, g_iSgKind, ksum, charsmax(ksum));
+	SgMapLabel(id, mapsel, charsmax(mapsel));
+
+	n = formatex(buf, blen, "\r%L \w[1/4]^n", id, "SGM_MAIN_TITLE");
+	n += formatex(buf[n], blen - n, "\w%L \y[%s] \w%L \y[%d/%d]^n", id, "SGM_MAIN_STATUS", st, id, "SGM_MAIN_QUEUE", g_iSgCount, full);
+	n += formatex(buf[n], blen - n, "\w%L \y[%s] \w%L \y[%d]^n", id, "SGM_MAIN_KIND", ksum, id, "SGM_MAIN_ROUNDS", SgKindRounds(g_iSgKind));
+
+	if (g_eSgState == SG_OPEN)
+	{
+		new ident[SG_ID_LEN];
+		SgIdentity(id, ident, charsmax(ident));
+		new signedUp = SgIndex(ident);
+		n += formatex(buf[n], blen - n, "\r1. \w%L \y[%d/%d]^n", id, signedUp >= 0 ? "SGM_BTN_LEAVE" : "SGM_BTN_JOIN", g_iSgCount, full);
+		keys |= MENU_KEY_1;
+	}
+	else if (SgIsAdmin(id) && !Match_stats && g_eSgState == SG_CLOSED)
+	{
+		n += formatex(buf[n], blen - n, "\r1. \w%L \y[%d/%d]^n", id, "SGM_BTN_START_SIGNUP", g_iSgCount, full);
+		keys |= MENU_KEY_1;
+	}
+	else if (g_eSgState == SG_LOCKED)
+		n += formatex(buf[n], blen - n, "\w1. %L [%d/%d]^n", id, "SGM_BTN_SIGNUP_LOCKED", g_iSgCount, full);
+	else
+		n += formatex(buf[n], blen - n, "\w1. %L [%d/%d]^n", id, "SGM_BTN_SIGNUP_NOT_OPEN", g_iSgCount, full);
+
+	n += formatex(buf[n], blen - n, "\r2. \w%L^n", id, "SGM_BTN_VIEW_TEAMS");
+	n += formatex(buf[n], blen - n, "\r3. \w%L^n", id, "SGM_BTN_LOCK_GROUP");
+	n += formatex(buf[n], blen - n, SG_BAR);
+	n += formatex(buf[n], blen - n, "\r4. \r%L^n", id, "SGM_BTN_FORCE_START");
+	n += formatex(buf[n], blen - n, "\r5. \w%L^n", id, "SGM_BTN_REGROUP");
+	n += formatex(buf[n], blen - n, "\r6. \w%L \y[%s]^n", id, "SGM_BTN_MAP_CHANGE", mapsel);
+	n += formatex(buf[n], blen - n, SG_BAR);
+	n += formatex(buf[n], blen - n, "\r7. \w%L \y[%d v %d]^n", id, "SGM_BTN_TEAM_SIZE", SgSize(), SgSize());
+	n += formatex(buf[n], blen - n, SG_BAR);
+	n += formatex(buf[n], blen - n, "\w8. %L^n", id, "COMMON_PREV");
+	n += formatex(buf[n], blen - n, "\r9. \w%L^n", id, "COMMON_NEXT");
+	n += formatex(buf[n], blen - n, SG_BAR);
+	n += formatex(buf[n], blen - n, "\r0. \w%L^n", id, "COMMON_EXIT");
+
+	return keys;
+}
+
+SgMenuMainPage2(id, buf[], blen)
+{
+	new group[64], bal[24], timer[32], fullw[8], ignore[8], kind[24];
+	HnsmText(id, "SGM_GROUP_ALGO", group, charsmax(group));
+	switch (get_cvar_num("hnsm_signup_balance"))
+	{
+		case 0: HnsmText(id, "TM_OFF", bal, charsmax(bal));
+		case 1: HnsmText(id, "SGM_BAL_LOOSE", bal, charsmax(bal));
+		default: HnsmText(id, "SGM_BAL_STRICT", bal, charsmax(bal));
+	}
+	HnsmText(id, get_cvar_num("hnsm_signup_ignore") ? "TM_ON" : "TM_OFF", ignore, charsmax(ignore));
+	SgKindName(id, g_iSgKind, kind, charsmax(kind));
+	new t = SgTimerSecs();
+	if (t > 0)
+		formatex(timer, charsmax(timer), "%L", id, "SGM_SECS", t);
+	else
+		HnsmText(id, "SGM_NO_LIMIT", timer, charsmax(timer));
+	HnsmText(id, get_cvar_num("hnsm_signup_full") ? "TM_ON" : "TM_OFF", fullw, charsmax(fullw));
+
+	new n;
+	n = formatex(buf, blen, "\r%L \w[2/4]^n", id, "SGM_SET_TITLE");
+	n += formatex(buf[n], blen - n, "\r1. \w%L \y[%s]^n", id, "SGM_P2_GROUP", group);
+	n += formatex(buf[n], blen - n, "\r2. \w%L \y[%s]^n", id, "SGM_P2_BALANCE", bal);
+	n += formatex(buf[n], blen - n, "\r3. \w%L \y[%.2f]^n", id, "SGM_P2_MAXDIFF", get_cvar_float("hnsm_signup_maxdiff"));
+	n += formatex(buf[n], blen - n, SG_BAR);
+	n += formatex(buf[n], blen - n, "\r4. \w%L \y[%s]^n", id, "SGM_P2_IGNORE", ignore);
+	n += formatex(buf[n], blen - n, "\r5. \w%L \y[%s]^n", id, "SGM_P2_TIMER", timer);
+	n += formatex(buf[n], blen - n, "\r6. \w%L \y[%s]^n", id, "SGM_P2_FULL", fullw);
+	n += formatex(buf[n], blen - n, SG_BAR);
+	n += formatex(buf[n], blen - n, "\r7. \w%L \y[%s]^n", id, "SGM_P2_KIND", kind);
+	n += formatex(buf[n], blen - n, SG_BAR);
+	n += formatex(buf[n], blen - n, "\r8. \w%L^n", id, "COMMON_PREV");
+	n += formatex(buf[n], blen - n, "\r9. \w%L^n", id, "COMMON_NEXT");
+	n += formatex(buf[n], blen - n, SG_BAR);
+	n += formatex(buf[n], blen - n, "\r0. \w%L^n", id, "LANG_BACK");
+	return MENU_KEY_1|MENU_KEY_2|MENU_KEY_3|MENU_KEY_4|MENU_KEY_5|MENU_KEY_6|MENU_KEY_7|MENU_KEY_8|MENU_KEY_9|MENU_KEY_0;
+}
+
+SgMenuMainPage3(id, buf[], blen)
+{
+	new settle[8], br[8];
+	HnsmText(id, get_cvar_num("hnsm_signup_autosettle") ? "TM_ON" : "TM_OFF", settle, charsmax(settle));
+	HnsmText(id, get_cvar_num("hnsm_signup_broadcast") ? "TM_ON" : "TM_OFF", br, charsmax(br));
+
+	new n;
+	n = formatex(buf, blen, "\r%L \w[3/4]^n", id, "SGM_PTS_TITLE");
+	n += formatex(buf[n], blen - n, "\r1. \w%L \y[%.2f]^n", id, "SGM_P3_WIN", get_cvar_float("hnsm_signup_win"));
+	n += formatex(buf[n], blen - n, "\r2. \w%L \y[%.2f]^n", id, "SGM_P3_LOSE", get_cvar_float("hnsm_signup_lose"));
+	n += formatex(buf[n], blen - n, "\r3. \w%L \y[±%.2f]^n", id, "SGM_P3_CAP", get_cvar_float("hnsm_signup_cap"));
+	n += formatex(buf[n], blen - n, SG_BAR);
+	n += formatex(buf[n], blen - n, "\r4. \w%L \y[%.2f]^n", id, "SGM_P3_BASE", get_cvar_float("hnsm_signup_base"));
+	n += formatex(buf[n], blen - n, "\r5. \w%L \y[%s]^n", id, "SGM_P3_AUTOSETTLE", settle);
+	n += formatex(buf[n], blen - n, "\r6. \w%L \y[%s]^n", id, "SGM_P3_BROADCAST", br);
+	n += formatex(buf[n], blen - n, SG_BAR);
+	n += formatex(buf[n], blen - n, "\r7. \r%L^n", id, "SGM_P3_RESET");
+	n += formatex(buf[n], blen - n, SG_BAR);
+	n += formatex(buf[n], blen - n, "\r8. \w%L^n", id, "COMMON_PREV");
+	n += formatex(buf[n], blen - n, "\r9. \w%L^n", id, "COMMON_NEXT");
+	n += formatex(buf[n], blen - n, SG_BAR);
+	n += formatex(buf[n], blen - n, "\r0. \w%L^n", id, "LANG_BACK");
+	return MENU_KEY_1|MENU_KEY_2|MENU_KEY_3|MENU_KEY_4|MENU_KEY_5|MENU_KEY_6|MENU_KEY_7|MENU_KEY_8|MENU_KEY_9|MENU_KEY_0;
+}
+
+SgMenuConnStatus(id, out[], len)
+{
+	if (get_cvar_num("hnsm_sql") && g_hSgSql != Empty_Handle)
+		HnsmText(id, "SGM_CONN_OK", out, len);
+	else
+		HnsmText(id, "SGM_CONN_OFF", out, len);
+}
+
+SgMenuMainPage4(id, buf[], blen)
+{
+	new store[16], conn[32], host[64], user[32], db[32];
+	copy(store, charsmax(store), "MySQL");
+	SgMenuConnStatus(id, conn, charsmax(conn));
+	get_cvar_string("hnsm_sql_host", host, charsmax(host));
+	get_cvar_string("hnsm_sql_user", user, charsmax(user));
+	get_cvar_string("hnsm_sql_db", db, charsmax(db));
+
+	new n;
+	n = formatex(buf, blen, "\r%L \w[4/4]^n", id, "SGM_DB_TITLE");
+	n += formatex(buf[n], blen - n, "\w%L \y[%s] \w%L \y[%s]^n", id, "SGM_DB_STORE", store, id, "SGM_DB_CONNECT", conn);
+	n += formatex(buf[n], blen - n, "\w%L \y[%s] \w%L \y[%s] \w%L \y[%s]^n", id, "SGM_DB_HOST", host, id, "SGM_DB_NAME", db, id, "SGM_DB_USER", user);
+	n += formatex(buf[n], blen - n, "\r1. \w%L^n", id, "SGM_DB_REMOVE");
+	n += formatex(buf[n], blen - n, "\r2. \w%L^n", id, "SGM_DB_SWAP");
+	n += formatex(buf[n], blen - n, "\r3. \r%L^n", id, "SGM_DB_CLEAR");
+	n += formatex(buf[n], blen - n, SG_BAR);
+	n += formatex(buf[n], blen - n, "\r4. \w%L \y[%s]^n", id, "SGM_DB_STORE_LOC", store);
+	n += formatex(buf[n], blen - n, "\r5. \w%L^n", id, "SGM_DB_TEST");
+	n += formatex(buf[n], blen - n, SG_BAR);
+	n += formatex(buf[n], blen - n, "\r8. \w%L^n", id, "COMMON_PREV");
+	n += formatex(buf[n], blen - n, "\w9. %L^n", id, "COMMON_NEXT");
+	n += formatex(buf[n], blen - n, SG_BAR);
+	n += formatex(buf[n], blen - n, "\r0. \w%L^n", id, "LANG_BACK");
+	return MENU_KEY_1|MENU_KEY_2|MENU_KEY_3|MENU_KEY_4|MENU_KEY_5|MENU_KEY_8|MENU_KEY_0;
+}
+
+public SgMenuHandler(id, key)
+{
+	switch (g_iSgMenuScreen[id])
+	{
+		case SG_SCREEN_MAIN: SgMenuMainKey(id, key);
+		case SG_SCREEN_MAP: SgMenuMapKey(id, key);
+		case SG_SCREEN_MAPPICK: SgMenuMapPickKey(id, key);
+		case SG_SCREEN_SIZE: SgMenuSizeKey(id, key);
+		case SG_SCREEN_GROUP: SgMenuGroupKey(id, key);
+		case SG_SCREEN_REMOVE: SgMenuRemoveKey(id, key);
+		case SG_SCREEN_SWAP: SgMenuSwapKey(id, key);
+		case SG_SCREEN_CONFIRM_PTS: SgMenuConfirmPtsKey(id, key);
+		case SG_SCREEN_CONFIRM_RESET: SgMenuConfirmResetKey(id, key);
+		case SG_SCREEN_KIND: SgMenuKindKey(id, key);
+		case SG_SCREEN_KINDSET: SgKindMenuKey(id, key);
+		case SG_SCREEN_KIND_BOSS: SgKindBossKey(id, key);
+		case SG_SCREEN_KIND_MAP: SgKindMapKey(id, key);
+		case SG_SCREEN_KIND_HP: SgKindHpKey(id, key);
+		case SG_SCREEN_KIND_NADE: SgKindNadeKey(id, key);
+		case SG_SCREEN_KIND_WL: SgKindWlKey(id, key);
+	}
+	return PLUGIN_HANDLED;
+}
+
+SgMenuMainKey(id, key)
+{
+	new page = g_iSgMenuPage[id];
+
+	if (key == 9)
+	{
+		if (page > 0)
+		{
+			g_iSgMenuPage[id] = 0;
+			SgMenuMain(id);
+		}
+		else
+			g_bSgMenuActive[id] = false;
+		return;
+	}
+	if (key == 7)
+	{
+		if (page > 0)
+			g_iSgMenuPage[id]--;
+		SgMenuMain(id);
+		return;
+	}
+	if (key == 8)
+	{
+		if (page < 3)
+			g_iSgMenuPage[id]++;
+		SgMenuMain(id);
+		return;
+	}
+
+	switch (page)
+	{
+		case 0:
+		{
+			switch (key)
+			{
+				case 0:
+				{
+					if (g_eSgState == SG_OPEN)
+					{
+						new ident[SG_ID_LEN];
+						SgIdentity(id, ident, charsmax(ident));
+						if (SgIndex(ident) >= 0)
+							SgCmdUnsignup(id);
+						else
+							SgCmdSignup(id);
+					}
+					else if (SgIsAdmin(id) && g_eSgState == SG_CLOSED && !Match_stats)
+						SgCmdOpen(id);
+					if (g_bSgMenuActive[id] && g_iSgMenuScreen[id] == SG_SCREEN_MAIN
+						&& (g_eSgState == SG_OPEN || g_eSgState == SG_CLOSED))
+						SgMenuMain(id);
+					SgMenuRefreshLater(id);
+				}
+				case 1:
+				{
+					SgCmdList(id);
+					SgMenuMain(id);
+				}
+				case 2:
+				{
+					if (!SgIsAdmin(id))
+					{
+						SgDeny(id);
+						SgMenuMain(id);
+					}
+					else if (g_eSgState != SG_OPEN)
+					{
+						SgTellKey(id, "SG_NO_OPEN_SIGNUP");
+						SgMenuMain(id);
+					}
+					else if (!SgClose(id))
+						SgMenuMain(id);
+				}
+				case 3: SgMenuForceStart(id);
+				case 4:
+				{
+					SgCmdRebal(id);
+					SgMenuMain(id);
+				}
+				case 5: SgMenuMap(id);
+				case 6: SgMenuSize(id);
+				default: SgMenuMain(id);
+			}
+		}
+		case 1: SgMenuPage2Key(id, key);
+		case 2: SgMenuPage3Key(id, key);
+		case 3: SgMenuPage4Key(id, key);
+	}
+}
+
+SgMenuForceStart(id)
+{
+	if (!SgIsAdmin(id))
+	{
+		SgDeny(id);
+		SgMenuMain(id);
+		return;
+	}
+	if (Match_stats)
+	{
+		SgTellKey(id, "SG_ALREADY_RUNNING");
+		SgMenuMain(id);
+		return;
+	}
+	if (g_bSgLaunchPending)
+	{
+		SgTellKey(id, "SG_LAUNCH_PREPARING");
+		SgMenuMain(id);
+		return;
+	}
+	if (g_eSgState == SG_OPEN)
+	{
+		if (SgClose(id))
+			return;
+	}
+	if (Match_stats)
+	{
+		SgMenuMain(id);
+		return;
+	}
+	if (g_eSgState != SG_LOCKED)
+	{
+		if (g_eSgState != SG_OPEN)
+			SgTellKey(id, "SGM_ERR_START_NO_ROSTER");
+		SgMenuMain(id);
+		return;
+	}
+	if (SgPruneOffline())
+		SgSave();
+	SgAskKind(id);
+}
+
+SgMenuPage2Key(id, key)
+{
+	switch (key)
+	{
+		case 0:
+		{
+			if (!SgIsAdmin(id))
+			{
+				SgDeny(id);
+				SgMenuMain(id);
+				return;
+			}
+			SgMenuGroup(id);
+		}
+		case 1: SgMenuCycleBalance(id);
+		case 2: SgMenuCycleMaxDiff(id);
+		case 3: SgMenuToggleIgnore(id);
+		case 4: SgMenuCycleTimer(id);
+		case 5: SgMenuToggleFull(id);
+		case 6:
+		{
+			SgKindMenuOpen(id, g_iSgKind, 0, SG_KIND_BACK_MENU);
+		}
+		default: SgMenuMain(id);
+	}
+}
+
+SgMenuPage3Key(id, key)
+{
+	switch (key)
+	{
+		case 0: SgMenuCycleWinLose(id, "hnsm_signup_win", "SGM_WIN_LABEL");
+		case 1: SgMenuCycleWinLose(id, "hnsm_signup_lose", "SGM_LOSE_LABEL");
+		case 2: SgMenuCycleCap(id);
+		case 3: SgMenuCycleBase(id);
+		case 4: SgMenuToggleAutoSettle(id);
+		case 5: SgMenuToggleBroadcast(id);
+		case 6:
+		{
+			if (!SgIsAdmin(id))
+			{
+				SgDeny(id);
+				SgMenuMain(id);
+				return;
+			}
+			SgMenuConfirmPts(id);
+		}
+		default: SgMenuMain(id);
+	}
+}
+
+SgMenuPage4Key(id, key)
+{
+	switch (key)
+	{
+		case 0:
+		{
+			if (!SgIsAdmin(id))
+			{
+				SgDeny(id);
+				SgMenuMain(id);
+				return;
+			}
+			SgMenuRemove(id);
+		}
+		case 1:
+		{
+			if (!SgIsAdmin(id))
+			{
+				SgDeny(id);
+				SgMenuMain(id);
+				return;
+			}
+			SgMenuSwap(id);
+		}
+		case 2:
+		{
+			if (!SgIsAdmin(id))
+			{
+				SgDeny(id);
+				SgMenuMain(id);
+				return;
+			}
+			SgMenuConfirmReset(id);
+		}
+		case 3: SgMenuToggleLocal(id);
+		case 4:
+		{
+			SgMenuSqlTest(id);
+			SgMenuMain(id);
+		}
+		default: SgMenuMain(id);
+	}
+}
+
+/* ---------- 开赛选局 ---------- */
+
+SgKindName(id, kind, out[], len)
+{
+	switch (kind)
+	{
+		case 1: HnsmText(id, "HUB_KIND_SPONSOR", out, len);
+		case 2: HnsmText(id, "HUB_KIND_PERSONAL", out, len);
+		case 3: HnsmText(id, "HUB_KIND_FLEX", out, len);
+		default: HnsmText(id, "HUB_KIND_CASUAL", out, len);
+	}
+}
+
+SgAskKind(id)
+{
+	if (!id || !is_user_connected(id))
+	{
+		g_iSgKind = 0;
+		SgKindSetCurrent(0, 0);
+		SgKindStart(0);
+		return;
+	}
+	SgKindSyncFromDb(true);
+	g_iSgMenuScreen[id] = SG_SCREEN_KIND;
+	static buf[SG_MENU_BUF];
+	new n, keys = MENU_KEY_1|MENU_KEY_2|MENU_KEY_3|MENU_KEY_4|MENU_KEY_0;
+	new ksum[64], mapsel[32];
+	SgKindSummary(id, g_iSgKind, ksum, charsmax(ksum));
+	SgMapLabel(id, mapsel, charsmax(mapsel));
+	n = formatex(buf, charsmax(buf), "\r%L^n", id, "SGM_KIND_TITLE");
+	n += formatex(buf[n], charsmax(buf) - n, "\w%L \y[%s] \w%L \y[%s]^n", id, "SGM_KIND_CUR", ksum, id, "HUB_FIELD_MAP", mapsel);
+	n += formatex(buf[n], charsmax(buf) - n, "\r1. \w%L^n", id, "HUB_KIND_CASUAL");
+	n += formatex(buf[n], charsmax(buf) - n, "\r2. \w%L^n", id, "HUB_KIND_SPONSOR");
+	n += formatex(buf[n], charsmax(buf) - n, "\r3. \w%L^n", id, "HUB_KIND_PERSONAL");
+	n += formatex(buf[n], charsmax(buf) - n, SG_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r4. \w%L^n", id, "HUB_KIND_FLEX");
+	n += formatex(buf[n], charsmax(buf) - n, SG_BAR);
+	if (SgIsAdmin(id) && !Match_stats && g_eSgState == SG_LOCKED)
+	{
+		n += formatex(buf[n], charsmax(buf) - n, "\r5. \w%L \y[%s]^n", id, "SGM_KIND_START", ksum);
+		keys |= MENU_KEY_5;
+	}
+	else
+		n += formatex(buf[n], charsmax(buf) - n, "\w5. %L^n", id, "SGM_KIND_START_UNAVAIL");
+	n += formatex(buf[n], charsmax(buf) - n, SG_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r0. \w%L^n", id, "SGM_KIND_CANCEL");
+	SgMenuShow(id, keys, buf);
+}
+
+SgMenuKindKey(id, key)
+{
+	if (key == 9)
+	{
+		SgTellKey(id, "SGM_KIND_CANCELLED");
+		SgMenuMain(id);
+		return;
+	}
+	if (key == 4)
+	{
+		if (!SgKindStart(id))
+			SgAskKind(id);
+		return;
+	}
+	if (key < 0 || key > 3)
+	{
+		SgAskKind(id);
+		return;
+	}
+	if (!SgIsAdmin(id))
+	{
+		SgDeny(id);
+		SgAskKind(id);
+		return;
+	}
+	SgKindSetCurrent(key, id);
+	SgKindMenuOpen(id, key, 0, SG_KIND_BACK_ASK);
+}
+
+/* ---------- 地图子菜单 ---------- */
+
+SgMenuMap(id)
+{
+	g_iSgMenuScreen[id] = SG_SCREEN_MAP;
+	static buf[SG_MENU_BUF];
+	new mapsel[32], sel = g_szSgMapNext[0] || g_bSgMapRandom;
+	SgMapLabel(id, mapsel, charsmax(mapsel));
+	new n = formatex(buf, charsmax(buf), "\r%L \y[%s]^n", id, "SGM_MAP_TITLE", mapsel);
+	new keys = MENU_KEY_1|MENU_KEY_2|MENU_KEY_0;
+	n += formatex(buf[n], charsmax(buf) - n, "\r1. \w%L^n", id, "SGM_MAP_RANDOM");
+	n += formatex(buf[n], charsmax(buf) - n, "\r2. \w%L^n", id, "SGM_MAP_PICK");
+	if (sel)
+	{
+		n += formatex(buf[n], charsmax(buf) - n, "\r3. \w%L^n", id, "SGM_MAP_CANCEL");
+		keys |= MENU_KEY_3;
+	}
+	n += formatex(buf[n], charsmax(buf) - n, SG_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r0. \w%L^n", id, "LANG_BACK");
+	SgMenuShow(id, keys, buf);
+}
+
+SgMenuMapKey(id, key)
+{
+	if (key == 9)
+	{
+		SgMenuMain(id);
+		return;
+	}
+	if (!SgIsAdmin(id))
+	{
+		SgDeny(id);
+		SgMenuMap(id);
+		return;
+	}
+	switch (key)
+	{
+		case 0:
+		{
+			if (Match_stats)
+				SgTellKey(id, "SGM_ERR_MATCH_MAP");
+			else if (g_bSgLaunchPending)
+				SgTellKey(id, "SGM_ERR_PREP_MAP");
+			else
+			{
+				g_szSgMapNext[0] = 0;
+				g_bSgMapRandom = true;
+				SgMenuMapSave();
+				SgTellKey(id, "SGM_MAP_RANDOM_SET");
+			}
+			SgMenuMap(id);
+		}
+		case 1:
+		{
+			if (Match_stats)
+			{
+				SgTellKey(id, "SGM_ERR_MATCH_MAP");
+				SgMenuMap(id);
+			}
+			else
+				SgMenuMapPick(id);
+		}
+		case 2:
+		{
+			if (g_bSgLaunchPending)
+				SgTellKey(id, "SGM_ERR_PREP_CANCEL");
+			else
+			{
+				g_szSgMapNext[0] = 0;
+				g_bSgMapRandom = false;
+				SgMenuMapClear();
+				SgTellKey(id, "SGM_MAP_CANCELLED");
+			}
+			SgMenuMap(id);
+		}
+		default: SgMenuMap(id);
+	}
+}
+
+SgMenuMapPick(id)
+{
+	if (!SgIsAdmin(id))
+	{
+		SgDeny(id);
+		SgMenuMap(id);
+		return;
+	}
+	g_iSgMenuScreen[id] = SG_SCREEN_MAPPICK;
+	SgMenuLoadMaps();
+	if (!g_iSgMapCount)
+	{
+		SgTellKey(id, "SGM_MAP_EMPTY");
+		SgMenuMap(id);
+		return;
+	}
+
+	new pages = (g_iSgMapCount + 6) / 7;
+	new p = g_iSgMenuListPage[id];
+	if (p < 0)
+		p = 0;
+	if (p >= pages)
+		p = pages - 1;
+	g_iSgMenuListPage[id] = p;
+
+	new keys = MENU_KEY_0;
+	static buf[SG_MENU_BUF];
+	new n = formatex(buf, charsmax(buf), "\r%L \w[%d/%d]^n", id, "SGM_MAPPICK_TITLE", p + 1, pages);
+	new start = p * 7;
+	new pageItems = g_iSgMapCount - start;
+	if (pageItems > 7)
+		pageItems = 7;
+	for (new k = 0; k < pageItems; k++)
+	{
+		n += formatex(buf[n], charsmax(buf) - n, "\r%d. \w%s^n", k + 1, g_szSgMaps[start + k]);
+		keys |= (1 << k);
+		if ((k == 2 && pageItems > 3) || (k == 5 && pageItems > 6))
+			n += formatex(buf[n], charsmax(buf) - n, SG_BAR);
+	}
+	if (pages > 1)
+	{
+		n += formatex(buf[n], charsmax(buf) - n, SG_BAR);
+		if (p > 0)
+		{
+			n += formatex(buf[n], charsmax(buf) - n, "\r8. \w%L^n", id, "COMMON_PREV");
+			keys |= MENU_KEY_8;
+		}
+		else
+			n += formatex(buf[n], charsmax(buf) - n, "\w8. %L^n", id, "COMMON_PREV");
+		if (p < pages - 1)
+		{
+			n += formatex(buf[n], charsmax(buf) - n, "\r9. \w%L^n", id, "COMMON_NEXT");
+			keys |= MENU_KEY_9;
+		}
+		else
+			n += formatex(buf[n], charsmax(buf) - n, "\w9. %L^n", id, "COMMON_NEXT");
+	}
+	n += formatex(buf[n], charsmax(buf) - n, SG_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r0. \w%L^n", id, "LANG_BACK");
+	SgMenuShow(id, keys, buf);
+}
+
+SgMenuMapPickKey(id, key)
+{
+	if (key == 9)
+	{
+		SgMenuMap(id);
+		return;
+	}
+	if (!SgIsAdmin(id))
+	{
+		SgDeny(id);
+		SgMenuMap(id);
+		return;
+	}
+	if (key == 7)
+	{
+		g_iSgMenuListPage[id]--;
+		SgMenuMapPick(id);
+		return;
+	}
+	if (key == 8)
+	{
+		g_iSgMenuListPage[id]++;
+		SgMenuMapPick(id);
+		return;
+	}
+	if (key <= 6)
+	{
+		new i = g_iSgMenuListPage[id] * 7 + key;
+		if (i >= 0 && i < g_iSgMapCount)
+		{
+			if (Match_stats)
+				SgTellKey(id, "SGM_ERR_MATCH_MAP");
+			else if (g_bSgLaunchPending)
+				SgTellKey(id, "SGM_ERR_PREP_MAP");
+			else
+			{
+				copy(g_szSgMapNext, charsmax(g_szSgMapNext), g_szSgMaps[i]);
+				g_bSgMapRandom = false;
+				SgMenuMapSave();
+				SgTellKey(id, "SGM_MAP_SELECTED", g_szSgMapNext);
+				SgMenuMap(id);
+				return;
+			}
+		}
+	}
+	SgMenuMapPick(id);
+}
+
+SgMenuLoadMaps()
+{
+	g_iSgMapCount = 0;
+	new path[128], line[96];
+	get_configsdir(path, charsmax(path));
+	add(path, charsmax(path), "/hnsm/maps.ini");
+
+	new fp = fopen(path, "rt");
+	if (!fp)
+		return;
+
+	while (!feof(fp) && g_iSgMapCount < SG_MAX_MAPS)
+	{
+		fgets(fp, line, charsmax(line));
+		trim(line);
+		if (line[0] == EOS || line[0] == ';' || line[0] == '/' || line[0] == '#' || line[0] == '[')
+			continue;
+
+		new map[32], extra[2];
+		parse(line, map, charsmax(map), extra, charsmax(extra));
+		if (!map[0])
+			continue;
+		copy(g_szSgMaps[g_iSgMapCount], charsmax(g_szSgMaps[]), map);
+		g_iSgMapCount++;
+	}
+	fclose(fp);
+}
+
+SgMenuPickRandom()
+{
+	SgMenuLoadMaps();
+	new cur[32];
+	get_mapname(cur, charsmax(cur));
+
+	new n;
+	for (new i = 0; i < g_iSgMapCount; i++)
+	{
+		if (!equal(g_szSgMaps[i], cur))
+			n++;
+	}
+	if (!n)
+	{
+		g_szSgMapNext[0] = 0;
+		g_bSgMapRandom = false;
+		SgSayKey("SGM_NO_MAP_CHANGE", cur);
+		return;
+	}
+	new pick = random_num(1, n);
+	for (new i = 0; i < g_iSgMapCount; i++)
+	{
+		if (equal(g_szSgMaps[i], cur))
+			continue;
+		if (--pick == 0)
+		{
+			copy(g_szSgMapNext, charsmax(g_szSgMapNext), g_szSgMaps[i]);
+			break;
+		}
+	}
+}
+
+SgMenuMapSave()
+{
+	if (g_hSgSql == Empty_Handle)
+		return;
+	new payload[40], safe[96], q[256];
+	if (g_szSgMapNext[0])
+		copy(payload, charsmax(payload), g_szSgMapNext);
+	else if (g_bSgMapRandom)
+		copy(payload, charsmax(payload), "@random");
+	else
+		payload[0] = EOS;
+	if (!payload[0])
+	{
+		SgMenuMapClear();
+		return;
+	}
+	SgSqlEsc(payload, safe, charsmax(safe));
+	new key[32];
+	SgKey("mapnext", key, charsmax(key));
+	formatex(q, charsmax(q),
+		"REPLACE INTO hnsm_signup_roster (rkey,payload,updated) VALUES ('%s','%s',%d)",
+		key, safe, get_systime());
+	SQL_ThreadQuery(g_hSgSql, "SgSqlDone", q);
+}
+
+SgMenuMapClear()
+{
+	if (g_hSgSql != Empty_Handle)
+	{
+		new key[32], q[160];
+		SgKey("mapnext", key, charsmax(key));
+		formatex(q, charsmax(q), "DELETE FROM hnsm_signup_roster WHERE rkey='%s'", key);
+		SQL_ThreadQuery(g_hSgSql, "SgSqlDone", q);
+	}
+}
+
+SgMenuMapApplySaved(const payload[])
+{
+	if (equal(payload, "@random"))
+	{
+		g_szSgMapNext[0] = EOS;
+		g_bSgMapRandom = true;
+	}
+	else if (payload[0])
+	{
+		copy(g_szSgMapNext, charsmax(g_szSgMapNext), payload);
+		g_bSgMapRandom = false;
+	}
+}
+
+/* ---------- 人数子菜单 ---------- */
+
+SgMenuSize(id)
+{
+	g_iSgMenuScreen[id] = SG_SCREEN_SIZE;
+	new n = SgSize();
+	static buf[SG_MENU_BUF];
+	new len = formatex(buf, charsmax(buf), "\r%L \y[%d v %d]^n", id, "SGM_SIZE_TITLE", n, n);
+	for (new i = 5; i <= 8; i++)
+	{
+		if (i == n)
+			len += formatex(buf[len], charsmax(buf) - len, "\r%d. \w%d v %d \y%L^n", i - 4, i, i, id, "LANG_SELECTED");
+		else
+			len += formatex(buf[len], charsmax(buf) - len, "\r%d. \w%d v %d^n", i - 4, i, i);
+		if (i == 7)
+			len += formatex(buf[len], charsmax(buf) - len, SG_BAR);
+	}
+	len += formatex(buf[len], charsmax(buf) - len, SG_BAR);
+	len += formatex(buf[len], charsmax(buf) - len, "\r0. \w%L^n", id, "LANG_BACK");
+	SgMenuShow(id, MENU_KEY_1|MENU_KEY_2|MENU_KEY_3|MENU_KEY_4|MENU_KEY_0, buf);
+}
+
+SgMenuSizeKey(id, key)
+{
+	switch (key)
+	{
+		case 0: SgMenuSetSize(id, 5);
+		case 1: SgMenuSetSize(id, 6);
+		case 2: SgMenuSetSize(id, 7);
+		case 3: SgMenuSetSize(id, 8);
+		default: SgMenuMain(id);
+	}
+}
+
+SgMenuSetSize(id, n)
+{
+	if (!SgIsAdmin(id))
+	{
+		SgDeny(id);
+		SgMenuMain(id);
+		return;
+	}
+	if (g_eSgState == SG_LOCKED || Match_stats)
+		SgTellKey(id, "SG_CANNOT_CHANGE_SIZE");
+	else if (g_iSgCount > 2 * n)
+		SgTellKey(id, "SG_SIZE_ABOVE_CURRENT", n, n);
+	else
+	{
+		set_cvar_num("hnsm_signup_size", n);
+		SgSayKey("SG_SIZE_SET", n, n);
+	}
+	SgMenuMain(id);
+}
+
+SgMenuSqlTest(id)
+{
+	if (!SgIsAdmin(id))
+	{
+		SgDeny(id);
+		return;
+	}
+	if (g_hSgSql == Empty_Handle)
+	{
+		if (!get_cvar_num("hnsm_sql"))
+			SgTellKey(id, "SGM_SQL_OFF");
+		else
+			SgTellKey(id, "SGM_SQL_NOT_CONNECTED_RETRY");
+		return;
+	}
+
+	new data[1];
+	data[0] = id;
+	SQL_ThreadQuery(g_hSgSql, "SgMenuSqlTestDone", "SELECT 1", data, sizeof data);
+}
+
+public SgMenuSqlTestDone(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime)
+{
+	new id = data[0];
+	if (!is_user_connected(id))
+		return;
+	if (failstate == TQUERY_SUCCESS)
+		SgTellKey(id, "SGM_SQL_OK");
+	else
+		SgTellKey(id, "SGM_SQL_FAIL", error);
+}
+
+/* ---------- 分组方式子菜单 ---------- */
+
+SgMenuGroup(id)
+{
+	g_iSgMenuScreen[id] = SG_SCREEN_GROUP;
+	new stop1[8], target[24];
+	HnsmText(id, get_cvar_num("hnsm_signup_stop1") ? "TM_ON" : "TM_OFF", stop1, charsmax(stop1));
+	SgFmtPts((get_cvar_num("hnsm_signup_balance") == 1) ? SG_SWAP_TARGET_LOOSE : SG_SWAP_TARGET_STRICT, target, charsmax(target));
+
+	static buf[SG_MENU_BUF];
+	new n;
+	n = formatex(buf, charsmax(buf), "\r%L \y[%L]^n", id, "SGM_GROUP_TITLE", id, "SGM_GROUP_ALGO");
+	n += formatex(buf[n], charsmax(buf) - n, "\r1. \w%L \y[%L]^n", id, "SGM_GROUP_SWAPS", id, "SGM_SWAPS_TIMES", get_cvar_num("hnsm_signup_swaps"));
+	n += formatex(buf[n], charsmax(buf) - n, "\r2. \w%L \y[%s]^n", id, "SGM_GROUP_STOP", target, stop1);
+	n += formatex(buf[n], charsmax(buf) - n, SG_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r0. \w%L^n", id, "LANG_BACK");
+	SgMenuShow(id, MENU_KEY_1|MENU_KEY_2|MENU_KEY_0, buf);
+}
+
+SgMenuGroupKey(id, key)
+{
+	switch (key)
+	{
+		case 0:
+		{
+			if (!SgIsAdmin(id))
+			{
+				SgDeny(id);
+				SgMenuMain(id);
+				return;
+			}
+			SgMenuCycleSwaps(id);
+			SgMenuGroup(id);
+		}
+		case 1:
+		{
+			if (!SgIsAdmin(id))
+			{
+				SgDeny(id);
+				SgMenuMain(id);
+				return;
+			}
+			new stop1[8];
+			set_cvar_num("hnsm_signup_stop1", !get_cvar_num("hnsm_signup_stop1"));
+			HnsmText(id, get_cvar_num("hnsm_signup_stop1") ? "TM_ON" : "TM_OFF", stop1, charsmax(stop1));
+			SgTellKey(id, "SGM_MSG_STOP1", stop1);
+			SgMenuGroup(id);
+		}
+		default: SgMenuMain(id);
+	}
+}
+
+/* ---------- 名单管理子菜单 ---------- */
+
+SgMenuRemove(id)
+{
+	g_iSgMenuScreen[id] = SG_SCREEN_REMOVE;
+	if (g_eSgState != SG_OPEN)
+	{
+		SgTellKey(id, "SGM_ERR_NOT_OPEN_REMOVE");
+		SgMenuMain(id);
+		return;
+	}
+	if (!g_iSgCount)
+	{
+		SgTellKey(id, "SG_NO_PLAYERS");
+		SgMenuMain(id);
+		return;
+	}
+
+	new pages = (g_iSgCount + 6) / 7;
+	new p = g_iSgMenuListPage[id];
+	if (p < 0)
+		p = 0;
+	if (p >= pages)
+		p = pages - 1;
+	g_iSgMenuListPage[id] = p;
+
+	new keys = MENU_KEY_0;
+	static buf[SG_MENU_BUF], name[17];
+	new n;
+	if (pages > 1)
+		n = formatex(buf, charsmax(buf), "\r%L \w[%d/%d]^n", id, "SGM_REMOVE_TITLE", p + 1, pages);
+	else
+		n = formatex(buf, charsmax(buf), "\r%L^n", id, "SGM_REMOVE_TITLE");
+	new start = p * 7;
+	new pageItems = g_iSgCount - start;
+	if (pageItems > 7)
+		pageItems = 7;
+	for (new k = 0; k < pageItems; k++)
+	{
+		SgDisplayName(start + k, name, charsmax(name));
+		n += formatex(buf[n], charsmax(buf) - n, "\r%d. \w%s^n", k + 1, name);
+		keys |= (1 << k);
+		if ((k == 2 && pageItems > 3) || (k == 5 && pageItems > 6))
+			n += formatex(buf[n], charsmax(buf) - n, SG_BAR);
+	}
+	if (pages > 1)
+	{
+		n += formatex(buf[n], charsmax(buf) - n, SG_BAR);
+		if (p > 0)
+		{
+			n += formatex(buf[n], charsmax(buf) - n, "\r8. \w%L^n", id, "COMMON_PREV");
+			keys |= MENU_KEY_8;
+		}
+		else
+			n += formatex(buf[n], charsmax(buf) - n, "\w8. %L^n", id, "COMMON_PREV");
+		if (p < pages - 1)
+		{
+			n += formatex(buf[n], charsmax(buf) - n, "\r9. \w%L^n", id, "COMMON_NEXT");
+			keys |= MENU_KEY_9;
+		}
+		else
+			n += formatex(buf[n], charsmax(buf) - n, "\w9. %L^n", id, "COMMON_NEXT");
+	}
+	n += formatex(buf[n], charsmax(buf) - n, SG_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r0. \w%L^n", id, "LANG_BACK");
+	SgMenuShow(id, keys, buf);
+}
+
+SgMenuRemoveKey(id, key)
+{
+	if (key == 9)
+	{
+		SgMenuMain(id);
+		return;
+	}
+	if (key == 7)
+	{
+		g_iSgMenuListPage[id]--;
+		SgMenuRemove(id);
+		return;
+	}
+	if (key == 8)
+	{
+		g_iSgMenuListPage[id]++;
+		SgMenuRemove(id);
+		return;
+	}
+	if (key <= 6)
+	{
+		if (!SgIsAdmin(id))
+		{
+			SgDeny(id);
+			SgMenuMain(id);
+			return;
+		}
+		new i = g_iSgMenuListPage[id] * 7 + key;
+		if (i >= 0 && i < g_iSgCount)
+		{
+			new name[32];
+			SgDisplayName(i, name, charsmax(name));
+			SgRemoveAt(i);
+			SgSave();
+			SgSayKey("SGM_PLAYER_REMOVED", name);
+		}
+		SgMenuRemove(id);
+		return;
+	}
+	SgMenuRemove(id);
+}
+
+SgMenuSwap(id)
+{
+	g_iSgMenuScreen[id] = SG_SCREEN_SWAP;
+	if (g_eSgState != SG_LOCKED)
+	{
+		SgTellKey(id, "SGM_ERR_SWAP_LOCKED");
+		SgMenuMain(id);
+		return;
+	}
+	if (g_bSgLaunchPending)
+	{
+		SgTellKey(id, "SGM_ERR_SWAP_PREP");
+		SgMenuMain(id);
+		return;
+	}
+	if (!g_iSgCount)
+	{
+		SgTellKey(id, "SGM_ERR_NO_ROSTER");
+		SgMenuMain(id);
+		return;
+	}
+
+	new pages = (g_iSgCount + 6) / 7;
+	new p = g_iSgMenuListPage[id];
+	if (p < 0)
+		p = 0;
+	if (p >= pages)
+		p = pages - 1;
+	g_iSgMenuListPage[id] = p;
+
+	new keys = MENU_KEY_0;
+	static buf[SG_MENU_BUF], name[17];
+	new n;
+	if (pages > 1)
+		n = formatex(buf, charsmax(buf), "\r%L \w[%d/%d]^n", id, "SGM_SWAP_TITLE", p + 1, pages);
+	else
+		n = formatex(buf, charsmax(buf), "\r%L^n", id, "SGM_SWAP_TITLE");
+	new start = p * 7;
+	new pageItems = g_iSgCount - start;
+	if (pageItems > 7)
+		pageItems = 7;
+	for (new k = 0; k < pageItems; k++)
+	{
+		SgDisplayName(start + k, name, charsmax(name));
+		n += formatex(buf[n], charsmax(buf) - n, "\r%d. \w%s \y[%L]^n", k + 1, name, id, g_iSgTeam[start + k] == HT_A ? "SG_TEAM_A" : "SG_TEAM_B");
+		keys |= (1 << k);
+		if ((k == 2 && pageItems > 3) || (k == 5 && pageItems > 6))
+			n += formatex(buf[n], charsmax(buf) - n, SG_BAR);
+	}
+	if (pages > 1)
+	{
+		n += formatex(buf[n], charsmax(buf) - n, SG_BAR);
+		if (p > 0)
+		{
+			n += formatex(buf[n], charsmax(buf) - n, "\r8. \w%L^n", id, "COMMON_PREV");
+			keys |= MENU_KEY_8;
+		}
+		else
+			n += formatex(buf[n], charsmax(buf) - n, "\w8. %L^n", id, "COMMON_PREV");
+		if (p < pages - 1)
+		{
+			n += formatex(buf[n], charsmax(buf) - n, "\r9. \w%L^n", id, "COMMON_NEXT");
+			keys |= MENU_KEY_9;
+		}
+		else
+			n += formatex(buf[n], charsmax(buf) - n, "\w9. %L^n", id, "COMMON_NEXT");
+	}
+	n += formatex(buf[n], charsmax(buf) - n, SG_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r0. \w%L^n", id, "LANG_BACK");
+	SgMenuShow(id, keys, buf);
+}
+
+SgMenuSwapKey(id, key)
+{
+	if (key == 9)
+	{
+		SgMenuMain(id);
+		return;
+	}
+	if (key == 7)
+	{
+		g_iSgMenuListPage[id]--;
+		SgMenuSwap(id);
+		return;
+	}
+	if (key == 8)
+	{
+		g_iSgMenuListPage[id]++;
+		SgMenuSwap(id);
+		return;
+	}
+	if (key <= 6)
+	{
+		if (!SgIsAdmin(id))
+		{
+			SgDeny(id);
+			SgMenuMain(id);
+			return;
+		}
+		new i = g_iSgMenuListPage[id] * 7 + key;
+		if (i >= 0 && i < g_iSgCount)
+		{
+			new name[32];
+			SgDisplayName(i, name, charsmax(name));
+			g_iSgTeam[i] = (g_iSgTeam[i] == HT_A) ? HT_B : HT_A;
+			SgSave();
+			if (!Match_stats)
+				SgApplySides();
+			SgSayKey(g_iSgTeam[i] == HT_A ? "SGM_SWAP_DONE_A" : "SGM_SWAP_DONE_B", name);
+		}
+		SgMenuSwap(id);
+		return;
+	}
+	SgMenuSwap(id);
+}
+
+/* ---------- 确认菜单 ---------- */
+
+SgMenuConfirmPts(id)
+{
+	g_iSgMenuScreen[id] = SG_SCREEN_CONFIRM_PTS;
+	static buf[SG_MENU_BUF];
+	new n = formatex(buf, charsmax(buf), "\r%L^n", id, "SGM_CONFIRM_PTS_TITLE");
+	n += formatex(buf[n], charsmax(buf) - n, "\w%L^n", id, "SGM_CONFIRM_PTS_Q");
+	n += formatex(buf[n], charsmax(buf) - n, "\r1. \r%L^n", id, "SGM_CONFIRM_RESET");
+	n += formatex(buf[n], charsmax(buf) - n, SG_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r0. \w%L^n", id, "LANG_BACK");
+	SgMenuShow(id, MENU_KEY_1|MENU_KEY_0, buf);
+}
+
+SgMenuConfirmPtsKey(id, key)
+{
+	switch (key)
+	{
+		case 0:
+		{
+			if (!SgIsAdmin(id))
+			{
+				SgDeny(id);
+				SgMenuMain(id);
+				return;
+			}
+			SgMenuResetPts();
+			SgMenuMain(id);
+		}
+		default: SgMenuMain(id);
+	}
+}
+
+SgMenuResetPts()
+{
+	if (g_hSgSql == Empty_Handle)
+	{
+		SgSayKey("SGM_SQL_RESET_PTS");
+		return;
+	}
+	TrieClear(g_tSgPts);
+	new base = SgBasePts();
+	for (new i = 0; i < g_iSgCount; i++)
+		TrieSetCell(g_tSgPts, g_szSgId[i], base);
+	SQL_ThreadQuery(g_hSgSql, "SgSqlDone", "DELETE FROM hnsm_signup_pts");
+	new b[16];
+	SgFmtPts(base, b, charsmax(b));
+	SgSayKey("SGM_PTS_RESET_DONE", b);
+}
+
+SgMenuConfirmReset(id)
+{
+	g_iSgMenuScreen[id] = SG_SCREEN_CONFIRM_RESET;
+	static buf[SG_MENU_BUF];
+	new n = formatex(buf, charsmax(buf), "\r%L^n", id, "SGM_CONFIRM_CLEAR_TITLE");
+	n += formatex(buf[n], charsmax(buf) - n, "\w%L^n", id, "SGM_CONFIRM_CLEAR_Q");
+	n += formatex(buf[n], charsmax(buf) - n, "\r1. \r%L^n", id, "SGM_CONFIRM_CLEAR");
+	n += formatex(buf[n], charsmax(buf) - n, SG_BAR);
+	n += formatex(buf[n], charsmax(buf) - n, "\r0. \w%L^n", id, "LANG_BACK");
+	SgMenuShow(id, MENU_KEY_1|MENU_KEY_0, buf);
+}
+
+SgMenuConfirmResetKey(id, key)
+{
+	switch (key)
+	{
+		case 0:
+		{
+			if (!SgIsAdmin(id))
+			{
+				SgDeny(id);
+				SgMenuMain(id);
+				return;
+			}
+			if (Match_stats)
+			{
+				SgTellKey(id, "SG_MATCH_RUNNING_CLEAR");
+				SgMenuMain(id);
+				return;
+			}
+			if (g_bSgLaunchPending)
+			{
+				SgTellKey(id, "SG_LAUNCH_PREPARING_CLEAR");
+				SgMenuMain(id);
+				return;
+			}
+			SgCancel();
+			SgSayKey("SG_LIST_CLEARED");
+			SgMenuMain(id);
+		}
+		default: SgMenuMain(id);
+	}
+}
+
+/* ---------- 第 2/3/4 页的 cvar 动作 ---------- */
+
+SgMenuCycleBalance(id)
+{
+	if (!SgIsAdmin(id))
+	{
+		SgDeny(id);
+		SgMenuMain(id);
+		return;
+	}
+	new b = get_cvar_num("hnsm_signup_balance") + 1;
+	if (b > 2)
+		b = 0;
+	set_cvar_num("hnsm_signup_balance", b);
+	new balName[24];
+	HnsmText(id, b == 0 ? "TM_OFF" : (b == 1 ? "SGM_BAL_LOOSE" : "SGM_BAL_STRICT"), balName, charsmax(balName));
+	SgTellKey(id, "SGM_MSG_BALANCE", balName);
+	SgMenuMain(id);
+}
+
+SgMenuCycleMaxDiff(id)
+{
+	if (!SgIsAdmin(id))
+	{
+		SgDeny(id);
+		SgMenuMain(id);
+		return;
+	}
+	new Float:v = get_cvar_float("hnsm_signup_maxdiff");
+	if (v < 1.5)
+		v = 2.0;
+	else if (v < 2.5)
+		v = 3.0;
+	else if (v < 3.5)
+		v = 5.0;
+	else
+		v = 1.0;
+	set_cvar_float("hnsm_signup_maxdiff", v);
+	SgTellKey(id, "SGM_MSG_MAXDIFF", v);
+	SgMenuMain(id);
+}
+
+SgMenuToggleIgnore(id)
+{
+	if (!SgIsAdmin(id))
+	{
+		SgDeny(id);
+		SgMenuMain(id);
+		return;
+	}
+	set_cvar_num("hnsm_signup_ignore", !get_cvar_num("hnsm_signup_ignore"));
+	SgTellKey(id, get_cvar_num("hnsm_signup_ignore") ? "SGM_MSG_IGNORE_ON" : "SGM_MSG_IGNORE_OFF");
+	SgMenuMain(id);
+}
+
+SgMenuCycleTimer(id)
+{
+	if (!SgIsAdmin(id))
+	{
+		SgDeny(id);
+		SgMenuMain(id);
+		return;
+	}
+	new t = SgTimerSecs(), nt;
+	if (t < 60)
+		nt = 60;
+	else if (t < 180)
+		nt = 180;
+	else if (t < 300)
+		nt = 300;
+	else
+		nt = 0;
+	set_cvar_num("hnsm_signup_timer", nt);
+	if (g_eSgState == SG_OPEN)
+	{
+		remove_task(SG_TASK_TIMER);
+		if (nt > 0)
+			set_task(float(nt), "SgTimeout", SG_TASK_TIMER);
+	}
+	if (nt > 0)
+		SgTellKey(id, "SGM_MSG_TIMER", nt);
+	else
+		SgTellKey(id, "SGM_MSG_TIMER_UNLIMITED");
+	SgMenuMain(id);
+}
+
+SgMenuToggleFull(id)
+{
+	if (!SgIsAdmin(id))
+	{
+		SgDeny(id);
+		SgMenuMain(id);
+		return;
+	}
+	set_cvar_num("hnsm_signup_full", !get_cvar_num("hnsm_signup_full"));
+	new onoff[8];
+	HnsmText(id, get_cvar_num("hnsm_signup_full") ? "TM_ON" : "TM_OFF", onoff, charsmax(onoff));
+	SgTellKey(id, "SGM_MSG_FULL", onoff);
+	SgMenuMain(id);
+}
+
+SgMenuCycleWinLose(id, const cvar[], const labelKey[])
+{
+	if (!SgIsAdmin(id))
+	{
+		SgDeny(id);
+		SgMenuMain(id);
+		return;
+	}
+	new Float:v = get_cvar_float(cvar) + 0.1;
+	if (v > 2.01)
+		v = 0.1;
+	set_cvar_float(cvar, v);
+	new label[32];
+	HnsmText(id, labelKey, label, charsmax(label));
+	SgTellKey(id, "SGM_MSG_WINLOSE", label, v);
+	SgMenuMain(id);
+}
+
+SgMenuCycleCap(id)
+{
+	if (!SgIsAdmin(id))
+	{
+		SgDeny(id);
+		SgMenuMain(id);
+		return;
+	}
+	new Float:c = get_cvar_float("hnsm_signup_cap");
+	if (c >= 49.9)
+		c = 10.0;
+	else
+		c += 10.0;
+	set_cvar_float("hnsm_signup_cap", c);
+	SgTellKey(id, "SGM_MSG_CAP", c);
+	SgMenuMain(id);
+}
+
+SgMenuCycleBase(id)
+{
+	if (!SgIsAdmin(id))
+	{
+		SgDeny(id);
+		SgMenuMain(id);
+		return;
+	}
+	new Float:b = get_cvar_float("hnsm_signup_base");
+	if (b >= 19.9)
+		b = 0.0;
+	else
+		b += 5.0;
+	set_cvar_float("hnsm_signup_base", b);
+	SgTellKey(id, "SGM_MSG_BASE", b);
+	SgMenuMain(id);
+}
+
+SgMenuCycleSwaps(id)
+{
+	new s = get_cvar_num("hnsm_signup_swaps");
+	if (s >= 12)
+		s = 0;
+	else if (s >= 8)
+		s = 12;
+	else if (s >= 4)
+		s = 8;
+	else
+		s = 4;
+	set_cvar_num("hnsm_signup_swaps", s);
+	SgTellKey(id, "SGM_MSG_SWAPS", s);
+}
+
+SgMenuToggleAutoSettle(id)
+{
+	if (!SgIsAdmin(id))
+	{
+		SgDeny(id);
+		SgMenuMain(id);
+		return;
+	}
+	set_cvar_num("hnsm_signup_autosettle", !get_cvar_num("hnsm_signup_autosettle"));
+	new onoff[8];
+	HnsmText(id, get_cvar_num("hnsm_signup_autosettle") ? "TM_ON" : "TM_OFF", onoff, charsmax(onoff));
+	SgTellKey(id, "SGM_MSG_AUTOSETTLE", onoff);
+	SgMenuMain(id);
+}
+
+SgMenuToggleBroadcast(id)
+{
+	if (!SgIsAdmin(id))
+	{
+		SgDeny(id);
+		SgMenuMain(id);
+		return;
+	}
+	set_cvar_num("hnsm_signup_broadcast", !get_cvar_num("hnsm_signup_broadcast"));
+	new onoff[8];
+	HnsmText(id, get_cvar_num("hnsm_signup_broadcast") ? "TM_ON" : "TM_OFF", onoff, charsmax(onoff));
+	SgTellKey(id, "SGM_MSG_BROADCAST", onoff);
+	SgMenuMain(id);
+}
+
+SgMenuToggleLocal(id)
+{
+	if (!SgIsAdmin(id))
+	{
+		SgDeny(id);
+		SgMenuMain(id);
+		return;
+	}
+	SgTellKey(id, "SGM_LOCAL_NOT_SUPPORTED");
+	SgMenuMain(id);
+}
+
+/* ---------- 分组与结算 (从 match_signup.otc 迁来, 按新 cvar) ---------- */
+
+SgSwapRounds()
+{
+	switch (get_cvar_num("hnsm_signup_swaps"))
+	{
+		case 4: return 4;
+		case 8: return 8;
+		case 12: return 12;
+	}
+	return 0;
+}
+
+SgGroup()
+{
+	new order[SG_MAX];
+	for (new i = 0; i < g_iSgCount; i++)
+		order[i] = i;
+
+	for (new i = 1; i < g_iSgCount; i++)
+	{
+		new cur = order[i];
+		new curPts = SgPtsGet(g_szSgId[cur]);
+		new j = i - 1;
+		while (j >= 0 && SgPtsGet(g_szSgId[order[j]]) < curPts)
+		{
+			order[j + 1] = order[j];
+			j--;
+		}
+		order[j + 1] = cur;
+	}
+	for (new k = 0; k < g_iSgCount; k++)
+		g_iSgTeam[order[k]] = (k % 4 == 0 || k % 4 == 3) ? HT_A : HT_B;
+
+	new bal = get_cvar_num("hnsm_signup_balance");
+	if (bal == 0)
+		return;
+	new target = (bal == 1) ? SG_SWAP_TARGET_LOOSE : SG_SWAP_TARGET_STRICT;
+	new rounds = SgSwapRounds();
+	new bool:stop1 = get_cvar_num("hnsm_signup_stop1") != 0;
+
+	new a, b;
+	SgSums(a, b);
+	for (new round = 0; round < rounds; round++)
+	{
+		new d = a - b;
+		if (stop1 && abs(d) <= target)
+			break;
+
+		new bestI = -1, bestJ = -1, bestAbs = abs(d);
+		for (new i = 0; i < g_iSgCount; i++)
+		{
+			if (g_iSgTeam[i] != HT_A)
+				continue;
+			for (new j = 0; j < g_iSgCount; j++)
+			{
+				if (g_iSgTeam[j] != HT_B)
+					continue;
+				new nd = d - 2 * (SgPtsGet(g_szSgId[i]) - SgPtsGet(g_szSgId[j]));
+				if (abs(nd) < bestAbs)
+				{
+					bestAbs = abs(nd);
+					bestI = i;
+					bestJ = j;
+				}
+			}
+		}
+		if (bestI < 0)
+			break;
+
+		g_iSgTeam[bestI] = HT_B;
+		g_iSgTeam[bestJ] = HT_A;
+		SgSums(a, b);
+	}
+}
+
+SgSettle(winner)
+{
+	HnsmKindOnMatchEnd(winner);
+	if (g_iSgKind != 0)
+		SgKindSetCurrent(0, 0);
+	if (!g_bSgMatch)
+		return;
+	g_bSgMatch = false;
+
+	if (winner != HT_A && winner != HT_B)
+	{
+		g_iSgCount = 0;
+		SgClearLaunch();
+		SgClearRoster();
+		return;
+	}
+
+	new bool:br = get_cvar_num("hnsm_signup_broadcast") != 0;
+
+	for (new i = 0; i < g_iSgCount; i++)
+	{
+		new bool:win = (g_iSgTeam[i] == winner);
+		new oldPts = SgPtsGet(g_szSgId[i]);
+		new name[32];
+		SgDisplayName(i, name, charsmax(name));
+		SgObcSave(g_szSgId[i], name, win);
+		new pts = SgPtsGet(g_szSgId[i]);
+
+		if (br)
+		{
+			new out[16], chg[16];
+			SgFmtPts(pts, out, charsmax(out));
+			SgFmtDelta(pts - oldPts, chg, charsmax(chg));
+			SgSayKey("SGM_SETTLE_LINE", name, out, chg);
+		}
+	}
+	g_iSgCount = 0;
+	SgClearLaunch();
+	SgClearRoster();
+}
+
+SgSettleAbort(winner = HT_NONE)
+{
+	HnsmKindOnMatchEnd(winner);
+	if (g_iSgKind != 0)
+		SgKindSetCurrent(0, 0);
+	g_bSgMatch = false;
+	g_iSgCount = 0;
+	SgClearLaunch();
+	SgClearRoster();
+}
