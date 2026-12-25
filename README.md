@@ -1,6 +1,6 @@
 # HNSM — HNS 自研比赛 / 游戏模式系统
 
-[![Version](https://img.shields.io/badge/version-1.0.0%20Beta-orange.svg)](https://github.com/GTRhns/GTR-HNSM/releases)
+[![Version](https://img.shields.io/badge/version-1.0.0-blue.svg)](https://github.com/GTRhns/GTR-HNSM/releases/tag/v1.0.0)
 [![AMXX](https://img.shields.io/badge/AMX%20Mod%20X-1.9%2F1.10-informational)](https://www.amxmodx.org/)
 [![ReHLDS](https://img.shields.io/badge/ReHLDS-ReGameDLL-blueviolet)](https://github.com/rehlds/ReHLDS)
 [![ReAPI](https://img.shields.io/badge/ReAPI-5.x-green)](https://github.com/rehlds/ReAPI)
@@ -9,7 +9,7 @@
 
 HNSM（Hide'n'Seek Match）是一套面向 Counter-Strike 1.6 躲猫猫（Hide'n'Seek）的自研比赛/游戏模式 AMXX 插件系统。它使用独立的核心库 `hnsm`，由 `hnsm_match` 提供比赛状态机、组队、选边、选图、报名、统计、训练、聊天、换图、管理员工具等模块，适合搭建多服务器共享 MySQL 的比赛服。
 
-当前为 **1.0.0 Beta** 开源版：核心 `hnsm_match` 插件版本 2.0，其余模块跟随核心版本。本项目与 OpenHNS / `HnsMatchSystem` 是不同实现，不要同时加载两套比赛核心。
+当前为 **1.0.0** 正式版：核心 `hnsm_match` 插件版本 2.0，其余模块跟随核心版本。本项目与 OpenHNS / `HnsMatchSystem` 是不同实现，不要同时加载两套比赛核心。
 
 ## 功能概览
 
